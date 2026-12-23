@@ -102,9 +102,9 @@ export type CheckedDocument = {
       message: string;
       /** The gate's findings, for a `typecheck` refusal. */
       diagnostics?: TypecheckDiagnostic[];
-      /** As on a program: a `syntax` refusal after the gate is the parser
-       * disagreeing with `tsc`, not the file's fault, so the emission
-       * stays. */
+      /** As on a program: a `syntax` refusal after the gate is the parser,
+       * or the early-error pass behind it, disagreeing with `tsc`, not the
+       * file's fault, so the emission stays. */
       emission?: Emission;
     }
 );
