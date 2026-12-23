@@ -48,6 +48,7 @@ const FIXTURES = [
   "symbol-json-error",
   "iterators",
   "array-builtins",
+  "new-target",
 ];
 
 describe("parseScript", () => {
@@ -732,14 +733,55 @@ describe("parseScript", () => {
     validate(program);
   });
 
-  // It has no node in the slice, so it leaves it whole.
-  it("refuses `new.target`", () => {
-    const meta = parseScript(
+  it("gives `new.target` its ESTree node", () => {
+    const program = parseScript(
       '"use strict";\nfunction f() { return new.target; }\n',
       "nt.js",
     );
-    expect(JSON.stringify(meta)).toContain('"kind":"MetaProperty"');
-    validate(meta);
+    expect(program.body[1]).toMatchObject({
+      body: {
+        body: [
+          {
+            type: "ReturnStatement",
+            argument: {
+              type: "MetaProperty",
+              meta: { type: "Identifier", name: "new" },
+              property: { type: "Identifier", name: "target" },
+            },
+          },
+        ],
+      },
+    });
+    validate(program);
+  });
+
+  // tsc's kind is the same for both meta-properties; only `new.target`
+  // is a script's.
+  it("refuses `import.meta`", () => {
+    const program = parseScript('"use strict";\nimport.meta;\n', "im.js");
+    expect(program.body[1]).toMatchObject({
+      expression: { type: "Unsupported", kind: "MetaProperty" },
+    });
+    validate(program);
+  });
+
+  it("refuses a document whose MetaProperty is not `new.target`", () => {
+    expect(() =>
+      validate({
+        type: "Program",
+        sourceType: "script",
+        body: [
+          {
+            type: "ExpressionStatement",
+            expression: {
+              type: "MetaProperty",
+              meta: { type: "Identifier", name: "import" },
+              property: { type: "Identifier", name: "meta" },
+            },
+          },
+        ],
+      }),
+    ).toThrow();
   });
 
   it("gives a throw its argument", () => {

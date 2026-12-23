@@ -131,6 +131,15 @@ export interface ThisExpression {
   type: "ThisExpression";
 }
 
+/** `new.target`, the one meta-property in the slice. `import.meta` is a
+ * module's and stays `Unsupported`, so `meta` and `property` only ever
+ * spell this one. */
+export interface MetaProperty {
+  type: "MetaProperty";
+  meta: Identifier;
+  property: Identifier;
+}
+
 /** `super`, which is not an expression: it may only be the object of a
  * member access or the callee of a call, and the schema puts it in those
  * two positions and nowhere else. */
@@ -297,6 +306,7 @@ export type Expression =
   | Literal
   | Identifier
   | ThisExpression
+  | MetaProperty
   | UnaryExpression
   | UpdateExpression
   | BinaryExpression
@@ -1181,6 +1191,20 @@ function expression(node: ts.Expression, sf: ts.SourceFile): Expression {
   }
   if (node.kind === ts.SyntaxKind.ThisKeyword) {
     return { type: "ThisExpression" };
+  }
+  // tsc has one node for both meta-properties and tells them apart by
+  // keyword. Only `new.target` is a script's; `import.meta` falls through
+  // to `Unsupported` under the same kind.
+  if (
+    ts.isMetaProperty(node) &&
+    node.keywordToken === ts.SyntaxKind.NewKeyword &&
+    node.name.text === "target"
+  ) {
+    return {
+      type: "MetaProperty",
+      meta: { type: "Identifier", name: "new" },
+      property: { type: "Identifier", name: "target" },
+    };
   }
   // Parentheses carry no meaning past the parse: the tree already has the
   // grouping they expressed.
