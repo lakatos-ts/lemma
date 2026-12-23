@@ -3,27 +3,11 @@
 // and the guard-chain shape of a Lemma formula, with its connectives
 // composed as JS.
 
-import ts from "typescript";
+import * as ts from "./ts.js";
 import type { Binder } from "./binder.js";
 import type { Formula } from "./formula-ast.js";
 
-/** The proper name of each SyntaxKind: plain reverse lookup can land on a
- * First-/Last- range marker sharing the same value, so pick the first
- * non-marker name per value. Every kind has one. */
-const KIND_NAMES = new Map<number, string>();
-for (const [name, value] of Object.entries(ts.SyntaxKind)) {
-  if (
-    typeof value === "number" &&
-    !/^(First|Last)[A-Z]/.test(name) &&
-    !KIND_NAMES.has(value)
-  ) {
-    KIND_NAMES.set(value, name);
-  }
-}
-
-export function kindName(kind: ts.SyntaxKind): string {
-  return KIND_NAMES.get(kind)!;
-}
+export { kindName } from "./ts.js";
 
 /** The Lean literal token for a numeric literal. tsc normalizes the
  * literal text (separators stripped, radix prefixes decimalized), and
@@ -40,7 +24,9 @@ export function bindingIdentifiers(name: ts.BindingName): ts.Identifier[] {
   if (ts.isIdentifier(name)) return [name];
   const found: ts.Identifier[] = [];
   for (const el of name.elements) {
-    if (ts.isBindingElement(el)) found.push(...bindingIdentifiers(el.name));
+    // A hole in an array pattern is an element with no name.
+    if (ts.isBindingElement(el) && el.name)
+      found.push(...bindingIdentifiers(el.name));
   }
   return found;
 }

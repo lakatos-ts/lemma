@@ -1,6 +1,6 @@
 import { existsSync, globSync } from "node:fs";
 import * as path from "node:path";
-import ts from "typescript";
+import * as ts from "./ts.js";
 import { LemmaError } from "./errors.js";
 
 const TS_EXT = /\.(ts|tsx|mts|cts)$/;
@@ -77,7 +77,7 @@ function fatalError(diagnostics: ts.Diagnostic[]): ts.Diagnostic | undefined {
 }
 
 function configError(diagnostic: ts.Diagnostic): LemmaError {
-  const text = ts.flattenDiagnosticMessageText(diagnostic.messageText, " ");
+  const text = ts.flattenDiagnosticMessage(diagnostic, " ");
   return new LemmaError(`tsconfig.json: ${text}`);
 }
 
@@ -100,15 +100,12 @@ function insideCwd(rel: string): boolean {
 export function parsedTsconfig(cwd: string): ts.ParsedCommandLine | undefined {
   const configPath = path.join(cwd, "tsconfig.json");
   if (!existsSync(configPath)) return undefined;
-  const read = ts.readConfigFile(configPath, ts.sys.readFile);
+  const compiler = ts.compiler();
+  const read = compiler.readConfigFile(configPath);
   if (read.error) throw configError(read.error);
-  const parsed = ts.parseJsonConfigFileContent(
-    read.config,
-    ts.sys,
-    cwd,
-    undefined,
-    configPath,
-  );
+  const parsed = compiler.parseJsonConfigFileContent(read.config, {
+    configFileName: configPath,
+  });
   const fatal = fatalError(parsed.errors);
   if (fatal) throw configError(fatal);
   return parsed;

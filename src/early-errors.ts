@@ -9,7 +9,7 @@
 // `Unsupported`: a script that is a `SyntaxError` is one wherever the
 // offending construct sits.
 
-import ts from "typescript";
+import * as ts from "./ts.js";
 import { parseErrorAt } from "./parse-error.js";
 
 /** What the current position may spell. */
@@ -113,13 +113,15 @@ export function checkEarlyErrors(sf: ts.SourceFile, fileName: string): void {
       ts.isPropertyDeclaration(node)
     ) {
       const inner =
-        ts.isConstructorDeclaration(node) && isDerived(node.parent)
+        ts.isConstructorDeclaration(node) &&
+        isDerived(node.parent as ts.ClassLikeDeclaration)
           ? DERIVED_CONSTRUCTOR
           : METHOD;
+      const name = ts.getNameOfDeclaration(node);
       // A computed key is evaluated where the class or the object literal
       // is, so it takes the surroundings' allowance and not the member's.
       ts.forEachChild(node, (child) =>
-        check(child, child === node.name ? allowed : inner),
+        check(child, child === name ? allowed : inner),
       );
       return;
     }

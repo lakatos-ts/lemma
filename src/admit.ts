@@ -10,7 +10,11 @@ import {
 import { parsePrefix } from "./prefix-parser.js";
 import { annotationKey, qualifiedName } from "./qualified-name.js";
 import { EmptyAfterClampError } from "./range.js";
-import { typecheckProject, type TypecheckDiagnostic } from "./typecheck.js";
+import {
+  releaseChecked,
+  typecheckProject,
+  type TypecheckDiagnostic,
+} from "./typecheck.js";
 
 /** An annotation refused as bad input, with its diagnostic. */
 export interface Refusal {
@@ -139,8 +143,9 @@ export function readFormulas(files: string[]): ParsedFile[] {
 
 /**
  * Resolve `patterns` (or discover the tsconfig's files), type check the
- * whole project under lakatos's required options with `cacheFile` as the
- * incremental build info, and type every formula's atoms. Throws LemmaError
+ * whole project under lakatos's required options, and type every formula's
+ * atoms. `cacheFile` is passed to the gate, which no longer uses it (see
+ * `typecheckProject`). Throws LemmaError
  * when resolution comes up empty or a formula cannot be read. Notes go to
  * `note` as they arise, so the ones made before a throw still reach stderr.
  */
@@ -189,6 +194,7 @@ export function admit(
   const checked = files.filter((f) => program.has(f));
   // Atoms are host code the gate never saw: type them before any engine does.
   const typed = typeFormulas(readFormulas(checked), check.checked);
+  releaseChecked(check);
   const typeErrors = typed.invalid.flatMap(({ file, invalid }) =>
     refusalsOf(file, invalid),
   );

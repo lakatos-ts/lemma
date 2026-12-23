@@ -1,6 +1,5 @@
-import { mkdirSync } from "node:fs";
 import * as path from "node:path";
-import ts from "typescript";
+import * as ts from "./ts.js";
 import { parsedTsconfig } from "./discover.js";
 
 /** One type-check finding. `file` is cwd-relative and absent for
@@ -12,15 +11,27 @@ export interface TypecheckDiagnostic {
   message: string;
 }
 
-/** The gate's program, kept so island typing can build an equivalent
- * one over it: `rootNames` and `options` describe the program, `cwd`
- * locates the cwd-relative file names extraction reports. `options`
- * omits the incremental flags, which belong to the gate's cache alone. */
+/** The gate's program, kept so island typing can check the same
+ * program with probes written into it: `snapshot` is what holds the
+ * program in the compiler, `rootNames` and `options` describe it, and
+ * `cwd` locates the cwd-relative file names extraction reports.
+ *
+ * The snapshot lives in the compiler process until it is disposed, and
+ * whoever asked for the check does that once the formulas are typed:
+ * see {@link releaseChecked}. */
 export interface CheckedProgram {
   program: ts.Program;
+  snapshot: ts.Snapshot;
   rootNames: string[];
   options: ts.CompilerOptions;
   cwd: string;
+}
+
+/** Let the compiler drop a clean check's program. After this the
+ * `CheckedProgram` answers nothing. Safe on a result that has none, and
+ * safe to repeat. */
+export function releaseChecked(result: TypecheckResult): void {
+  if (result.kind === "clean") result.checked?.snapshot.dispose();
 }
 
 /** Missing means there is no tsconfig.json, so no options to check under;
@@ -51,66 +62,52 @@ export const OPTION_SKEW_ERRORS = new Set([5023, 5024, 5025, 6046]);
  * Type check the program ./tsconfig.json describes, under the user's own
  * compilerOptions with lakatos's required options forced on top.
  * skipLibCheck keeps dependency declarations out of the verdict without
- * weakening checking of the user's code. Given tsBuildInfoFile, the check
- * reads and writes that build-info file so an unchanged project re-checks
- * cheaply.
+ * weakening checking of the user's code.
+ *
+ * `tsBuildInfoFile` is accepted and unused. On TypeScript 6 the check
+ * read and wrote that build-info file so an unchanged project re-checked
+ * cheaply; TypeScript 7's API neither reads nor writes one, and its
+ * native checker is what makes a re-check cheap.
  */
 export function typecheckProject(
   cwd: string,
-  tsBuildInfoFile?: string,
+  _tsBuildInfoFile?: string,
 ): TypecheckResult {
   const parsed = parsedTsconfig(cwd);
   if (parsed === undefined) return { kind: "missing" };
   const programFiles = parsed.fileNames.map((f) => path.relative(cwd, f));
   if (parsed.fileNames.length === 0) return { kind: "clean", programFiles };
-  const base: ts.CompilerOptions = {
+  const options: ts.CompilerOptions = {
     ...parsed.options,
     ...REQUIRED_OPTIONS,
     noEmit: true,
     skipLibCheck: true,
   };
-  const options: ts.CompilerOptions = {
-    ...base,
-    ...(tsBuildInfoFile !== undefined
-      ? { incremental: true, tsBuildInfoFile }
-      : {}),
-  };
-  let program: ts.Program;
-  let diagnostics: readonly ts.Diagnostic[];
-  if (tsBuildInfoFile !== undefined) {
-    mkdirSync(path.dirname(tsBuildInfoFile), { recursive: true });
-    const builder = ts.createIncrementalProgram({
-      rootNames: parsed.fileNames,
-      options,
-    });
-    program = builder.getProgram();
-    diagnostics = ts.getPreEmitDiagnostics(program);
-    // The build-info write is the one emit a noEmit incremental program does.
-    builder.emit();
-  } else {
-    program = ts.createProgram(parsed.fileNames, options);
-    diagnostics = ts.getPreEmitDiagnostics(program);
-  }
-  const errors = diagnostics
+  const snapshot = ts.compiler().createSnapshot({
+    createPrograms: [{ rootFiles: parsed.fileNames, compilerOptions: options }],
+  });
+  const program = snapshot.getProjects()[0]!.program;
+  const errors = ts
+    .preEmitDiagnostics(program)
     .filter((d) => d.category === ts.DiagnosticCategory.Error)
     .filter((d) => !OPTION_SKEW_ERRORS.has(d.code));
   if (errors.length === 0)
     return {
       kind: "clean",
       programFiles,
-      checked: { program, rootNames: parsed.fileNames, options: base, cwd },
+      checked: { program, snapshot, rootNames: parsed.fileNames, options, cwd },
     };
+  snapshot.dispose();
   return { kind: "failed", diagnostics: errors.map((d) => structured(d, cwd)) };
 }
 
 function structured(d: ts.Diagnostic, cwd: string): TypecheckDiagnostic {
-  const message = ts.flattenDiagnosticMessageText(d.messageText, " ");
-  if (d.file === undefined || d.start === undefined)
+  const message = ts.flattenDiagnosticMessage(d, " ");
+  if (d.fileName === undefined || d.startPosition === undefined)
     return { code: d.code, message };
-  const { line } = d.file.getLineAndCharacterOfPosition(d.start);
   return {
-    file: path.relative(cwd, d.file.fileName),
-    line: line + 1,
+    file: path.relative(cwd, d.fileName),
+    line: d.startPosition.line + 1,
     code: d.code,
     message,
   };

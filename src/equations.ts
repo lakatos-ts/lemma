@@ -1,4 +1,4 @@
-import ts from "typescript";
+import * as ts from "./ts.js";
 import { LemmaError } from "./errors.js";
 import {
   lexFormula,
@@ -132,22 +132,15 @@ export function desugarEquations(text: string): string {
   }
 
   // --- TS-AST validation ---
-  const sf = ts.createSourceFile(
-    "__atom.ts",
-    `(${js});`,
-    ts.ScriptTarget.Latest,
-    true,
-  );
+  const sf = ts.createSourceFile("__atom.ts", `(${js});`);
   const stmt = sf.statements[0];
-  const diags = (sf as unknown as { parseDiagnostics: readonly unknown[] })
-    .parseDiagnostics;
   const root =
     stmt &&
     ts.isExpressionStatement(stmt) &&
     ts.isParenthesizedExpression(stmt.expression)
       ? stmt.expression.expression
       : null;
-  if (!root || diags.length > 0) {
+  if (!root || ts.hasSyntaxError(sf)) {
     if (sawPlainAssign) throw new LemmaError(assignmentMessage(text));
     const nested = nestedGlyph(toks, depth0);
     if (nested) {
