@@ -1871,9 +1871,9 @@ describe("parseScript", () => {
     validate(program);
   });
 
-  // A program that does not parse never reaches the evaluator, and
-  // parse-phase negatives are not scored: this is the one input the
-  // bridge refuses outright.
+  // A program that does not parse never reaches the evaluator: this and
+  // an early error (`early-errors.test.ts`) are the inputs the bridge
+  // refuses outright.
   it("throws a ParseError naming the position of a syntax error", () => {
     expect(() => parseScript('"use strict";\nlet = ;\n', "bad.js")).toThrow(
       ParseError,

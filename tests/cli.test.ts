@@ -118,6 +118,16 @@ describe("lemma parse", () => {
     expect(d!.message).toContain("syntax-error.js:2:");
   });
 
+  it("refuses an early error the parser does not report, the same way", () => {
+    const r = invoke("parse", "--jsonl", fixture("early-error.js"));
+    expect(r.status).toBe(1);
+    const [d] = lines(r.stdout);
+    expect(d).toMatchObject({ outcome: "refused", reason: "syntax" });
+    expect(d).not.toHaveProperty("program");
+    expect(d!.message).toContain("early-error.js:3:3: A 'super' property");
+    validate(d);
+  });
+
   it("refuses an unreadable file and still answers for the rest", () => {
     const r = invoke(
       "parse",

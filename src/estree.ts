@@ -8,18 +8,15 @@
 // the document still validates and the Lean decoder is the single place
 // that refuses a program and names what it refused. Only a syntax error
 // stops the bridge: a program that does not parse never reaches the
-// evaluator at all, and parse-phase negatives are not scored.
+// evaluator at all. A syntax error is what tsc's parser reports, and the
+// early errors it leaves to its checker that `early-errors.ts` finds.
 
 import ts from "typescript";
+import { checkEarlyErrors } from "./early-errors.js";
+import { ParseError, parseErrorAt } from "./parse-error.js";
 import { kindName } from "./readings.js";
 
-/** A source file that does not parse. */
-export class ParseError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ParseError";
-  }
-}
+export { ParseError };
 
 export interface Unsupported {
   type: "Unsupported";
@@ -1678,12 +1675,9 @@ export function parseScript(source: string, fileName: string): Program {
   if (first) {
     const message = ts.flattenDiagnosticMessageText(first.messageText, " ");
     /* v8 ignore next -- a parse diagnostic always has a position */
-    const start = first.start ?? 0;
-    const { line, character } = sf.getLineAndCharacterOfPosition(start);
-    throw new ParseError(
-      `${fileName}:${line + 1}:${character + 1}: ${message}`,
-    );
+    throw parseErrorAt(sf, fileName, first.start ?? 0, message);
   }
+  checkEarlyErrors(sf, fileName);
 
   const body: Statement[] = [];
   let inPrologue = true;

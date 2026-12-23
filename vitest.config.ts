@@ -18,7 +18,7 @@ export default defineConfig({
         // Ratchet: vitest raises these on local runs; CI only enforces.
         autoUpdate: true,
         statements: 99.67,
-        branches: 98.91,
+        branches: 98.92,
         functions: 100,
         lines: 99.78,
       },
