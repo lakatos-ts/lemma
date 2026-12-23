@@ -28,7 +28,11 @@ import { ParseError, parseScript, type Program } from "./estree.js";
 import { typeFormulas, type ParsedFile } from "./island-types.js";
 import { annotationKey, qualifiedName } from "./qualified-name.js";
 import { stripTypes } from "./strip-types.js";
-import { type TypecheckDiagnostic, typecheckProject } from "./typecheck.js";
+import {
+  releaseChecked,
+  type TypecheckDiagnostic,
+  typecheckProject,
+} from "./typecheck.js";
 
 /** Bumped on every change a reader of an older document would misread.
  * 1: every `check` document carries `annotations`, each with its outcome. */
@@ -363,6 +367,7 @@ export function checkDocuments(
     formulas.push(...read);
   }
   const typed = typeFormulas(formulas, check.checked);
+  releaseChecked(check);
   const typingOf = new Map(typed.invalid.map((t) => [t.file, t.invalid]));
   return files.map((file) => {
     const answer = answers.get(file);

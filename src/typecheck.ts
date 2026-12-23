@@ -14,13 +14,24 @@ export interface TypecheckDiagnostic {
 /** The gate's program, kept so island typing can check the same
  * program with probes written into it: `snapshot` is what holds the
  * program in the compiler, `rootNames` and `options` describe it, and
- * `cwd` locates the cwd-relative file names extraction reports. */
+ * `cwd` locates the cwd-relative file names extraction reports.
+ *
+ * The snapshot lives in the compiler process until it is disposed, and
+ * whoever asked for the check does that once the formulas are typed:
+ * see {@link releaseChecked}. */
 export interface CheckedProgram {
   program: ts.Program;
   snapshot: ts.Snapshot;
   rootNames: string[];
   options: ts.CompilerOptions;
   cwd: string;
+}
+
+/** Let the compiler drop a clean check's program. After this the
+ * `CheckedProgram` answers nothing. Safe on a result that has none, and
+ * safe to repeat. */
+export function releaseChecked(result: TypecheckResult): void {
+  if (result.kind === "clean") result.checked?.snapshot.dispose();
 }
 
 /** Missing means there is no tsconfig.json, so no options to check under;
