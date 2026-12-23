@@ -12,7 +12,7 @@
 // early errors it leaves to its checker that `early-errors.ts` finds.
 
 import * as ts from "./ts.js";
-import { checkEarlyErrors } from "./early-errors.js";
+import { checkEarlyErrors, type ModuleSyntax } from "./early-errors.js";
 import { ParseError, parseErrorAt } from "./parse-error.js";
 
 export { ParseError };
@@ -1670,15 +1670,24 @@ function directiveOf(node: ts.Statement, sf: ts.SourceFile): Directive | null {
  * Parse one JavaScript source into the document the Lean evaluator reads.
  * `fileName` names the source in a syntax error and nowhere else: the
  * document carries no positions.
+ *
+ * `moduleSyntax: "refused"` is for a script its author wrote, where an
+ * `import` or `export` declaration is the `SyntaxError` JavaScript makes
+ * it. The default leaves both to the lowering, for a TypeScript module's
+ * stripped text.
  */
-export function parseScript(source: string, fileName: string): Program {
+export function parseScript(
+  source: string,
+  fileName: string,
+  options: { moduleSyntax?: ModuleSyntax } = {},
+): Program {
   const sf = ts.createSourceFile(fileName, source, ts.ScriptKind.JS);
   if (ts.hasSyntaxError(sf)) {
     const first = ts.syntaxErrors(source, ts.ScriptKind.JS)[0]!;
     const message = ts.flattenDiagnosticMessage(first, " ");
     throw parseErrorAt(sf, fileName, first.pos, message);
   }
-  checkEarlyErrors(sf, fileName);
+  checkEarlyErrors(sf, fileName, options.moduleSyntax);
 
   const body: Statement[] = [];
   let inPrologue = true;

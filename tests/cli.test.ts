@@ -128,6 +128,17 @@ describe("lemma parse", () => {
     validate(d);
   });
 
+  it("refuses module syntax in a script as its author wrote it", () => {
+    const r = invoke("parse", "--jsonl", fixture("module-syntax.js"));
+    expect(r.status).toBe(1);
+    const [d] = lines(r.stdout);
+    expect(d).toMatchObject({ outcome: "refused", reason: "syntax" });
+    expect(d!.message).toContain(
+      "module-syntax.js:3:1: An 'import' declaration can only be used in a module.",
+    );
+    validate(d);
+  });
+
   it("refuses an unreadable file and still answers for the rest", () => {
     const r = invoke(
       "parse",
@@ -183,6 +194,28 @@ describe("lemma check", () => {
       reason: "outside-program",
       gated: true,
     });
+  });
+});
+
+describe("lemma check: a module that imports", () => {
+  useTempProject("lemma-cli-check-import-", {
+    "src/a.ts":
+      'import { b } from "./b.js";\nexport const a: number = b + 1;\n',
+    "src/b.ts": "export const b: number = 1;\n",
+  });
+
+  // A module's stripped text keeps its `import`, which is not the syntax
+  // error it would be in a script: the lowering names it instead.
+  it("is a program whose import the lowering names", () => {
+    const r = invoke("check", "src/a.ts");
+    expect(r.status).toBe(0);
+    const d = JSON.parse(r.stdout);
+    validate(d);
+    expect(d).toMatchObject({ file: "src/a.ts", outcome: "program" });
+    expect(d.script).toContain('import { b } from "./b.js";');
+    expect(
+      d.program.body.some((s: { type: string }) => s.type === "Unsupported"),
+    ).toBe(true);
   });
 });
 

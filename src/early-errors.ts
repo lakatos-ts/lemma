@@ -1,13 +1,22 @@
 // Early errors tsc's parser does not report. JavaScript refuses a script
 // that spells `new.target`, `super()`, or `super.x` where the enclosing
 // function cannot have one, before any of it runs; tsc leaves all three to
-// its checker, which the bridge does not run. This pass walks the tsc tree
-// once, tracking which of the three the current position may spell, and
-// throws a `ParseError` at the first one that is not allowed.
+// its checker, which the bridge does not run. The same goes for a jump
+// with no target: a `return` outside a function, a `break` or `continue`
+// with nothing to leave or repeat, and a label that is not in scope or is
+// declared twice. This pass walks the tsc tree once, tracking what the
+// current position may spell and where it may jump, and throws a
+// `ParseError` at the first one that is not allowed.
 //
 // It runs over the whole tree, including what the lowering replaces with
 // `Unsupported`: a script that is a `SyntaxError` is one wherever the
 // offending construct sits.
+//
+// `import` and `export` declarations are a module's, and a script that
+// spells one is refused too, but only when the caller says the text is a
+// script its author wrote. The other text that reaches the bridge is a
+// TypeScript module with its types stripped (`strip-types.ts`), whose
+// `import`s are left for the lowering to name.
 
 import * as ts from "./ts.js";
 import { parseErrorAt } from "./parse-error.js";
@@ -50,21 +59,142 @@ const DERIVED_CONSTRUCTOR: Allowed = {
   superProperty: true,
 };
 
+/** Where the current position may jump. A function body starts one of
+ * these afresh: no jump crosses a function. */
+interface Jumps {
+  /** Inside a function body. */
+  return: boolean;
+  /** Inside a loop or a `switch`: an unlabeled `break` has a target. */
+  break: boolean;
+  /** Inside a loop: an unlabeled `continue` has a target. */
+  continue: boolean;
+  /** The labels in scope, each with whether it labels a loop, which is
+   * what a `continue` to it needs. */
+  labels: ReadonlyMap<string, boolean>;
+}
+
+const NO_LABELS: ReadonlyMap<string, boolean> = new Map();
+
+/** Global code. A class static block is the same: it is no function body,
+ * so it has no `return`, and no jump leaves it. */
+const NO_JUMPS: Jumps = {
+  return: false,
+  break: false,
+  continue: false,
+  labels: NO_LABELS,
+};
+
+/** A function body, an arrow function's included. */
+const FUNCTION_BODY: Jumps = { ...NO_JUMPS, return: true };
+
+/** The statement a run of labels ends in: `a: b: while (c) {}` labels the
+ * loop twice. */
+function labeled(node: ts.LabeledStatement): ts.Statement {
+  let statement = node.statement;
+  while (ts.isLabeledStatement(statement)) statement = statement.statement;
+  return statement;
+}
+
+/** How a script's author asked for module syntax to be treated. */
+export type ModuleSyntax = "refused" | "lowered";
+
 function isDerived(node: ts.ClassLikeDeclaration): boolean {
   return (node.heritageClauses ?? []).some(
     (clause) => clause.token === ts.SyntaxKind.ExtendsKeyword,
   );
 }
 
-/** Throw a `ParseError` for the first `new.target`, `super()`, or
- * `super.x` in `sf` that stands where JavaScript does not allow it.
- * `fileName` names the source in the error. */
-export function checkEarlyErrors(sf: ts.SourceFile, fileName: string): void {
+/** Throw a `ParseError` for the first construct in `sf` that stands
+ * where JavaScript does not allow it: `new.target`, `super()`, `super.x`,
+ * a jump with no target, a label declared twice, and, when `moduleSyntax`
+ * is `refused`, an `import` or `export` declaration. `fileName` names the
+ * source in the error. */
+export function checkEarlyErrors(
+  sf: ts.SourceFile,
+  fileName: string,
+  moduleSyntax: ModuleSyntax = "lowered",
+): void {
   const refuse = (node: ts.Node, message: string): never => {
     throw parseErrorAt(sf, fileName, node.getStart(sf), message);
   };
 
-  const check = (node: ts.Node, allowed: Allowed): void => {
+  /** The jump rules at `node`, and where its children may jump. */
+  const jump = (node: ts.Node, jumps: Jumps): Jumps => {
+    if (ts.isReturnStatement(node)) {
+      if (!jumps.return) {
+        refuse(
+          node,
+          "A 'return' statement can only be used within a function body.",
+        );
+      }
+      return jumps;
+    }
+    if (ts.isBreakStatement(node)) {
+      if (node.label === undefined) {
+        if (!jumps.break) {
+          refuse(
+            node,
+            "A 'break' statement can only be used within an enclosing iteration or switch statement.",
+          );
+        }
+      } else if (!jumps.labels.has(node.label.text)) {
+        refuse(
+          node,
+          "A 'break' statement can only jump to a label of an enclosing statement.",
+        );
+      }
+      return jumps;
+    }
+    if (ts.isContinueStatement(node)) {
+      if (node.label === undefined) {
+        if (!jumps.continue) {
+          refuse(
+            node,
+            "A 'continue' statement can only be used within an enclosing iteration statement.",
+          );
+        }
+      } else if (jumps.labels.get(node.label.text) !== true) {
+        refuse(
+          node,
+          "A 'continue' statement can only jump to a label of an enclosing iteration statement.",
+        );
+      }
+      return jumps;
+    }
+    if (ts.isLabeledStatement(node)) {
+      const name = node.label.text;
+      if (jumps.labels.has(name)) refuse(node, `Duplicate label '${name}'.`);
+      const loop = ts.isIterationStatement(labeled(node), false);
+      return { ...jumps, labels: new Map(jumps.labels).set(name, loop) };
+    }
+    if (ts.isIterationStatement(node, false)) {
+      return { ...jumps, break: true, continue: true };
+    }
+    if (ts.isSwitchStatement(node)) return { ...jumps, break: true };
+    // A parameter default and a computed key are expressions, and the
+    // only statements an expression holds are inside a function or a
+    // static block of its own, so one answer serves the whole node.
+    if (ts.isFunctionLike(node)) return FUNCTION_BODY;
+    if (ts.isClassStaticBlockDeclaration(node)) return NO_JUMPS;
+    return jumps;
+  };
+
+  const check = (node: ts.Node, allowed: Allowed, outer: Jumps): void => {
+    if (moduleSyntax === "refused") {
+      if (ts.isImportDeclaration(node)) {
+        refuse(node, "An 'import' declaration can only be used in a module.");
+      }
+      if (
+        ts.isExportDeclaration(node) ||
+        ts.isExportAssignment(node) ||
+        ((node as { modifiers?: readonly ts.Node[] }).modifiers ?? []).some(
+          (modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword,
+        )
+      ) {
+        refuse(node, "An 'export' declaration can only be used in a module.");
+      }
+    }
+    const jumps = jump(node, outer);
     if (
       ts.isMetaProperty(node) &&
       node.keywordToken === ts.SyntaxKind.NewKeyword &&
@@ -98,11 +228,11 @@ export function checkEarlyErrors(sf: ts.SourceFile, fileName: string): void {
     // An arrow function has none of the three of its own, so it is not
     // here: it falls through with what its surroundings allow.
     if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) {
-      ts.forEachChild(node, (child) => check(child, FUNCTION));
+      ts.forEachChild(node, (child) => check(child, FUNCTION, jumps));
       return;
     }
     if (ts.isClassStaticBlockDeclaration(node)) {
-      ts.forEachChild(node, (child) => check(child, METHOD));
+      ts.forEachChild(node, (child) => check(child, METHOD, jumps));
       return;
     }
     if (
@@ -121,14 +251,14 @@ export function checkEarlyErrors(sf: ts.SourceFile, fileName: string): void {
       // A computed key is evaluated where the class or the object literal
       // is, so it takes the surroundings' allowance and not the member's.
       ts.forEachChild(node, (child) =>
-        check(child, child === name ? allowed : inner),
+        check(child, child === name ? allowed : inner, jumps),
       );
       return;
     }
     // Everything else, a class and its `extends` expression included, is
     // part of whatever encloses it.
-    ts.forEachChild(node, (child) => check(child, allowed));
+    ts.forEachChild(node, (child) => check(child, allowed, jumps));
   };
 
-  check(sf, SCRIPT);
+  check(sf, SCRIPT, NO_JUMPS);
 }

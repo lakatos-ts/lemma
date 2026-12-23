@@ -886,12 +886,19 @@ describe("parseScript", () => {
     validate(program);
   });
 
-  // `break` outside a loop is a checker error in tsc, not a parse error,
-  // so it reaches the bridge and the evaluator says what it means.
+  // A jump with nowhere to go is an early error (`early-errors.test.ts`),
+  // so these stand in a loop.
   it("gives an unlabelled break a null label", () => {
-    const program = parseScript('"use strict";\nbreak;\ncontinue;\n', "br.js");
-    expect(program.body[1]).toEqual({ type: "BreakStatement", label: null });
-    expect(program.body[2]).toEqual({ type: "ContinueStatement", label: null });
+    const program = parseScript(
+      '"use strict";\nwhile (a) {\n  break;\n  continue;\n}\n',
+      "br.js",
+    );
+    const loop = program.body[1] as { body: { body: unknown[] } };
+    expect(loop.body.body[0]).toEqual({ type: "BreakStatement", label: null });
+    expect(loop.body.body[1]).toEqual({
+      type: "ContinueStatement",
+      label: null,
+    });
     validate(program);
   });
 

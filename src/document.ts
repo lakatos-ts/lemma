@@ -153,7 +153,13 @@ function parsed(
   const carried = emission === undefined ? {} : { emission };
   let program: Program;
   try {
-    program = parseScript(script ?? source, file);
+    // With no stripped text the source is a script as its author wrote
+    // it, and module syntax in one is a syntax error.
+    program = parseScript(
+      script ?? source,
+      file,
+      script === undefined ? { moduleSyntax: "refused" } : {},
+    );
   } catch (e) {
     return {
       ...refused(file, gated, "syntax", (e as ParseError).message),

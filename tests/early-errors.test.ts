@@ -204,3 +204,238 @@ describe("early errors: what the lowering refuses", () => {
     expect(refusal("a?.(new.target);")).toMatch(NEW_TARGET);
   });
 });
+
+const RETURN = /'return' statement can only be used within a function body/;
+const BREAK =
+  /'break' statement can only be used within an enclosing iteration or switch statement/;
+const CONTINUE =
+  /'continue' statement can only be used within an enclosing iteration statement/;
+const BREAK_LABEL =
+  /'break' statement can only jump to a label of an enclosing statement/;
+const CONTINUE_LABEL =
+  /'continue' statement can only jump to a label of an enclosing iteration statement/;
+const DUPLICATE_LABEL = /Duplicate label 'a'/;
+
+describe("early errors: `return`", () => {
+  it("refuses test262's global-code/return.js", () => {
+    expect(refusal("$DONOTEVALUATE();\n\nreturn;\n")).toMatch(RETURN);
+  });
+
+  it.each([
+    ["a function declaration", "function f() { return 1; }"],
+    ["a function expression", "(function () { return; });"],
+    ["an arrow's block body", "() => { return 1; };"],
+    ["a method", "class C { m() { return 1; } }"],
+    ["an accessor", "({ get x() { return 1; } });"],
+    ["a constructor", "class C { constructor() { return; } }"],
+    ["a block in a function", "function f() { if (a) { return; } }"],
+    ["a loop in a function", "function f() { for (;;) { return; } }"],
+    ["a labeled statement in a function", "function f() { a: return; }"],
+    [
+      "a function in a static block",
+      "class C { static { (() => { return; })(); } }",
+    ],
+  ])("is allowed in %s", (_where, source) => {
+    expect(refusal(source)).toBeNull();
+  });
+
+  it.each([
+    ["a block at the top level", "{ return; }"],
+    ["a loop at the top level", "while (a) { return; }"],
+    ["a `try` at the top level", "try { return; } catch {}"],
+    ["a static block", "class C { static { return; } }"],
+    [
+      "a static block inside a function",
+      "function f() { class C { static { return; } } }",
+    ],
+  ])("is refused in %s", (_where, source) => {
+    expect(refusal(source)).toMatch(RETURN);
+  });
+});
+
+describe("early errors: `break` and `continue` with no label", () => {
+  it.each([
+    ["`break` in a `while`", "while (a) { break; }"],
+    ["`break` in a `do`", "do { break; } while (a);"],
+    ["`break` in a `for`", "for (;;) break;"],
+    ["`break` in a `for`-`in`", "for (const k in o) { break; }"],
+    ["`break` in a `for`-`of`", "for (const v of o) { break; }"],
+    ["`break` in a `switch`", "switch (a) { case 1: break; }"],
+    ["`break` in a block in a loop", "while (a) { if (b) { break; } }"],
+    ["`continue` in a `while`", "while (a) { continue; }"],
+    ["`continue` in a `for`", "for (;;) { if (a) continue; }"],
+    [
+      "`continue` in a `switch` in a loop",
+      "while (a) { switch (b) { case 1: continue; } }",
+    ],
+    [
+      "`continue` in a `try` in a loop",
+      "while (a) { try { continue; } catch {} }",
+    ],
+  ])("allows %s", (_what, source) => {
+    expect(refusal(source)).toBeNull();
+  });
+
+  it.each([
+    ["`break` at the top level", "break;", BREAK],
+    ["`break` in a block", "{ break; }", BREAK],
+    ["`break` in an `if`", "if (a) break;", BREAK],
+    ["`break` in a function", "function f() { break; }", BREAK],
+    [
+      "`break` in a function in a loop",
+      "while (a) { function f() { break; } }",
+      BREAK,
+    ],
+    ["`break` in an arrow in a loop", "while (a) { () => { break; }; }", BREAK],
+    [
+      "`break` in a method in a `switch`",
+      "switch (a) { case 1: ({ m() { break; } }); }",
+      BREAK,
+    ],
+    [
+      "`break` in a static block in a loop",
+      "while (a) { class C { static { break; } } }",
+      BREAK,
+    ],
+    ["`break` under a label that is not a loop", "a: { break; }", BREAK],
+    ["`continue` at the top level", "continue;", CONTINUE],
+    ["`continue` in a `switch`", "switch (a) { case 1: continue; }", CONTINUE],
+    [
+      "`continue` in a function in a loop",
+      "while (a) { function f() { continue; } }",
+      CONTINUE,
+    ],
+    [
+      "`continue` in an arrow in a loop",
+      "for (;;) { () => { continue; }; }",
+      CONTINUE,
+    ],
+  ])("refuses %s", (_what, source, message) => {
+    expect(refusal(source)).toMatch(message);
+  });
+});
+
+describe("early errors: labels", () => {
+  it.each([
+    ["`break` to a labeled block", "a: { break a; }"],
+    ["`break` to a labeled loop", "a: while (b) { break a; }"],
+    ["`break` to an outer label", "a: { b: { break a; } }"],
+    ["`break` to a labeled `if`", "a: if (b) break a;"],
+    ["`continue` to a labeled loop", "a: while (b) { continue a; }"],
+    [
+      "`continue` to an outer labeled loop",
+      "a: for (;;) { for (;;) { continue a; } }",
+    ],
+    [
+      "`continue` to a loop under two labels",
+      "a: b: while (c) { continue a; }",
+    ],
+    [
+      "`continue` to a labeled loop from a `switch`",
+      "a: while (b) { switch (c) { case 1: continue a; } }",
+    ],
+    ["one label on two siblings", "a: { } a: { }"],
+    [
+      "a label reused inside a function",
+      "a: { function f() { a: { break a; } } }",
+    ],
+    ["a label named as a property is", "a: { o.a; break a; }"],
+  ])("allow %s", (_what, source) => {
+    expect(refusal(source)).toBeNull();
+  });
+
+  it.each([
+    ["`break` to a label nowhere", "break a;", BREAK_LABEL],
+    [
+      "`break` to a label nowhere, in a loop",
+      "while (b) { break a; }",
+      BREAK_LABEL,
+    ],
+    ["`break` to a sibling's label", "a: { } b: { break a; }", BREAK_LABEL],
+    [
+      "`break` to a label across a function",
+      "a: { function f() { break a; } }",
+      BREAK_LABEL,
+    ],
+    [
+      "`break` to a label across an arrow",
+      "a: while (b) { () => { break a; }; }",
+      BREAK_LABEL,
+    ],
+    [
+      "`break` to a label across a static block",
+      "a: { class C { static { break a; } } }",
+      BREAK_LABEL,
+    ],
+    [
+      "`continue` to a label nowhere",
+      "while (b) { continue a; }",
+      CONTINUE_LABEL,
+    ],
+    [
+      "`continue` to a labeled block",
+      "a: { while (b) { continue a; } }",
+      CONTINUE_LABEL,
+    ],
+    [
+      "`continue` to a label across a function",
+      "a: while (b) { function f() { while (c) { continue a; } } }",
+      CONTINUE_LABEL,
+    ],
+    ["a label inside itself", "a: a: ;", DUPLICATE_LABEL],
+    ["a label nested in its own body", "a: { b: { a: ; } }", DUPLICATE_LABEL],
+  ])("refuse %s", (_what, source, message) => {
+    expect(refusal(source)).toMatch(message);
+  });
+
+  it("names the position of the jump", () => {
+    expect(refusal("a: {\n  break b;\n}\n")).toMatch(/^early\.js:2:3: /);
+  });
+});
+
+describe("early errors: module syntax in a script", () => {
+  const IMPORT = /An 'import' declaration can only be used in a module/;
+  const EXPORT = /An 'export' declaration can only be used in a module/;
+  /** As `refusal`, for a script its author wrote. */
+  function authored(source: string): string | null {
+    try {
+      parseScript(source, "early.js", { moduleSyntax: "refused" });
+    } catch (e) {
+      if (e instanceof ParseError) return e.message;
+      throw e;
+    }
+    return null;
+  }
+
+  it.each([
+    ["global-code/import.js", "import v from './import.js';\n", IMPORT],
+    ["global-code/export.js", "export default null;\n", EXPORT],
+    ["a named import", "import { a } from './a.js';", IMPORT],
+    ["a namespace import", "import * as a from './a.js';", IMPORT],
+    ["a bare import", "import './a.js';", IMPORT],
+    ["an exported function", "export function f() {}", EXPORT],
+    ["an exported default function", "export default function () {}", EXPORT],
+    ["an exported class", "export class C {}", EXPORT],
+    ["an exported variable", "export const a = 1;", EXPORT],
+    ["an export list", "const a = 1;\nexport { a };", EXPORT],
+    ["a re-export", "export * from './a.js';", EXPORT],
+  ])("refuses %s", (_name, body, message) => {
+    expect(authored(`$DONOTEVALUATE();\n\n${body}`)).toMatch(message);
+  });
+
+  it("allows what only looks like it", () => {
+    expect(authored("import('./a.js');")).toBeNull();
+    expect(
+      authored("o.import; o.export; ({ import: 1, export: 2 });"),
+    ).toBeNull();
+  });
+
+  // `stripTypes` removes a module's `export` and leaves its `import` for
+  // the lowering to name, so stripped text is not held to a script's rule.
+  it("is left to the lowering unless the caller asks", () => {
+    expect(refusal("import v from './import.js';\n")).toBeNull();
+    expect(
+      parseScript("import v from './a.js';\nv;", "early.js").body[0],
+    ).toMatchObject({ type: "Unsupported" });
+  });
+});

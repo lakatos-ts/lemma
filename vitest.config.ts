@@ -17,8 +17,8 @@ export default defineConfig({
       thresholds: {
         // Ratchet: vitest raises these on local runs; CI only enforces.
         autoUpdate: true,
-        statements: 99.67,
-        branches: 98.99,
+        statements: 99.68,
+        branches: 99,
         functions: 100,
         lines: 99.78,
       },
