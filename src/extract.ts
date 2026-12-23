@@ -1,4 +1,4 @@
-import ts from "typescript6";
+import * as ts from "./ts.js";
 import * as fs from "node:fs";
 import { qualifiedName } from "./qualified-name.js";
 import type { ClassInfo, ClassTable } from "./class-domain.js";
@@ -66,7 +66,7 @@ export function extract(file: string): ExtractResult {
  * so this is pure and testable without touching disk.
  */
 export function extractFromSource(text: string, file: string): ExtractResult {
-  const sf = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
+  const sf = ts.createSourceFile(file, text);
   const exportsSet = collectExports(sf);
   const annotations: RawAnnotation[] = [];
   const invalid: InvalidAnnotation[] = [];
@@ -276,7 +276,7 @@ function ensuresComments(node: ts.Node, sf: ts.SourceFile): EnsuresScan {
   const unnamed: number[] = [];
   for (const block of jsDocBlocks(node, sf)) {
     for (const tag of block.tags ?? []) {
-      if (tag.tagName.escapedText !== "ensures") continue;
+      if (tag.tagName.text !== "ensures") continue;
       const comment = ts.getTextOfJSDocComment(tag.comment)?.trim() ?? "";
       const m = ENSURES_NAME.exec(comment);
       const line = sf.getLineAndCharacterOfPosition(tag.pos).line + 1;
@@ -373,10 +373,17 @@ function isEligibleMember(member: ts.ClassElement): member is EligibleMember {
   );
 }
 
+/** A member's name. On 7 `ClassElement` is the brand alone, and the name
+ * is on the kinds that have one. */
+function memberName(member: ts.ClassElement): ts.DeclarationName | undefined {
+  return ts.getNameOfDeclaration(member);
+}
+
 function isPublic(member: ts.ClassElement): boolean {
   if (hasModifier(member, ts.SyntaxKind.PrivateKeyword)) return false;
   if (hasModifier(member, ts.SyntaxKind.ProtectedKeyword)) return false;
-  return !(member.name !== undefined && ts.isPrivateIdentifier(member.name));
+  const name = memberName(member);
+  return !(name !== undefined && ts.isPrivateIdentifier(name));
 }
 
 function ineligibleMessage(
@@ -399,7 +406,7 @@ function ineligibleMessage(
 }
 
 function memberLabel(member: ts.ClassElement): string {
-  const name = member.name;
+  const name = memberName(member);
   if (
     name &&
     (ts.isIdentifier(name) ||
@@ -413,8 +420,7 @@ function memberLabel(member: ts.ClassElement): string {
 }
 
 function hasModifier(node: ts.Node, kind: ts.SyntaxKind): boolean {
-  const mods = ts.canHaveModifiers(node) ? ts.getModifiers(node) : undefined;
-  return mods?.some((m) => m.kind === kind) ?? false;
+  return node.getModifiers()?.some((m) => m.kind === kind) ?? false;
 }
 
 function functionNameOf(stmt: ts.Statement): string | undefined {
@@ -437,10 +443,9 @@ function functionNameOf(stmt: ts.Statement): string | undefined {
 function collectExports(sf: ts.SourceFile): Set<string> {
   const out = new Set<string>();
   for (const stmt of sf.statements) {
-    const mods = ts.canHaveModifiers(stmt) ? ts.getModifiers(stmt) : undefined;
-    const isExported = mods?.some(
-      (m) => m.kind === ts.SyntaxKind.ExportKeyword,
-    );
+    const isExported = stmt
+      .getModifiers()
+      ?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword);
     if (isExported) {
       if (ts.isFunctionDeclaration(stmt) && stmt.name) out.add(stmt.name.text);
       else if (ts.isClassDeclaration(stmt) && stmt.name)
