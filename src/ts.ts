@@ -19,7 +19,14 @@ import {
 } from "typescript/ast";
 import { type SourceFile } from "typescript/ast";
 import { createFileSystem } from "typescript/fs";
-import { API, type Diagnostic, type Symbol } from "typescript/sync";
+import {
+  API,
+  type Diagnostic,
+  type Program,
+  type Snapshot,
+  sortAndDeduplicateDiagnostics,
+  type Symbol,
+} from "typescript/sync";
 
 export * from "typescript/ast";
 export {
@@ -125,6 +132,48 @@ export function syntaxErrors(
   } finally {
     snapshot.dispose();
   }
+}
+
+/**
+ * Everything a program has to say before it would emit: 6.x's
+ * `getPreEmitDiagnostics`, which 7 leaves to its caller to assemble from
+ * the per-kind requests.
+ */
+export function preEmitDiagnostics(program: Program): readonly Diagnostic[] {
+  return sortAndDeduplicateDiagnostics([
+    ...program.getConfigFileParsingDiagnostics(),
+    ...program.getProgramDiagnostics(),
+    ...program.getSyntacticDiagnostics(),
+    ...program.getBindDiagnostics(),
+    ...program.getGlobalDiagnostics(),
+    ...program.getSemanticDiagnostics(),
+  ]);
+}
+
+/**
+ * Run `body` on `snapshot` as it would be with each of `files` holding
+ * the given text instead of its own: what a compiler host that answered
+ * for those files did on 6.x. Files not named keep the trees `snapshot`
+ * already has, nothing is written, and the snapshot `body` is handed
+ * lasts only until it returns.
+ */
+export function withFileTexts<T>(
+  snapshot: Snapshot,
+  files: readonly (readonly [fileName: string, text: string])[],
+  body: (snapshot: Snapshot) => T,
+): T {
+  const [first, ...rest] = files;
+  if (first === undefined) return body(snapshot);
+  let result!: T;
+  compiler().runWithTemporaryFileUpdate(
+    snapshot,
+    first[0],
+    first[1],
+    (updated) => {
+      result = withFileTexts(updated, rest, body);
+    },
+  );
+  return result;
 }
 
 /** A symbol's declarations as nodes. On 7 a symbol holds handles, and

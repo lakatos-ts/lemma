@@ -1,4 +1,4 @@
-import ts from "typescript6";
+import * as ts from "./ts.js";
 import * as path from "node:path";
 import type { Binder } from "./binder.js";
 import type { ClassTable } from "./class-domain.js";
@@ -151,119 +151,107 @@ export function typeFormulas(
       probe: buildProbe(sf.text, f.annotations, f.classes),
     });
   }
-  const program = probeProgram(checked, probes);
-  for (const [fileName, { parsed, probe }] of probes) {
-    const sf = program.getSourceFile(fileName)!;
-    const faults = new Map<number, string[]>();
-    const note = (annotation: number, message: string): void => {
-      const list = faults.get(annotation) ?? [];
-      list.push(message);
-      faults.set(annotation, list);
-    };
-    const diagnostics = [
-      ...program.getSyntacticDiagnostics(sf),
-      ...program.getSemanticDiagnostics(sf),
-    ]
-      .filter((d) => d.category === ts.DiagnosticCategory.Error)
-      .filter(
-        (d) => !UNUSED_CODES.has(d.code) && !OPTION_SKEW_ERRORS.has(d.code),
-      )
-      .sort((a, b) => a.start! - b.start!);
-    for (const d of diagnostics) {
-      const at = d.start!;
-      const rendered = `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`;
-      const atom = probe.atoms.find(
-        (s) => s.start <= at && at < s.statementEnd,
+  const projectId = checked.program.getProject().id;
+  ts.withFileTexts(
+    checked.snapshot,
+    [...probes].map(([fileName, { probe }]) => [fileName, probe.text]),
+    (snapshot) => {
+      const project = snapshot.getProject(projectId)!;
+      for (const [fileName, { parsed, probe }] of probes) {
+        const invalid = typeProbes(project, fileName, parsed, probe, result);
+        if (invalid.length > 0)
+          result.invalid.push({ file: parsed.file, invalid });
+      }
+    },
+  );
+  return result;
+}
+
+/** One probed file's verdicts, read off the program that holds its probe
+ * text: the invalid annotations, with their keys added to
+ * `result.refused`. */
+function typeProbes(
+  project: ts.Project,
+  fileName: string,
+  parsed: ParsedFile,
+  probe: Probe,
+  result: IslandTyping,
+): InvalidAnnotation[] {
+  const { program, checker } = project;
+  const sf = program.getSourceFile(fileName)!;
+  const faults = new Map<number, string[]>();
+  const note = (annotation: number, message: string): void => {
+    const list = faults.get(annotation) ?? [];
+    list.push(message);
+    faults.set(annotation, list);
+  };
+  const diagnostics = [
+    ...program.getSyntacticDiagnostics(fileName),
+    ...program.getSemanticDiagnostics(fileName),
+  ]
+    .filter((d) => d.category === ts.DiagnosticCategory.Error)
+    .filter((d) => !UNUSED_CODES.has(d.code) && !OPTION_SKEW_ERRORS.has(d.code))
+    .sort((a, b) => a.pos - b.pos);
+  for (const d of diagnostics) {
+    const at = d.pos;
+    const rendered = `TS${d.code}: ${ts.flattenDiagnosticMessage(d, " ")}`;
+    const atom = probe.atoms.find((s) => s.start <= at && at < s.statementEnd);
+    if (atom !== undefined) {
+      note(
+        atom.annotation,
+        `in atom \`${atomText(parsed, atom)}\`: ${rendered}`,
       );
-      if (atom !== undefined) {
+      continue;
+    }
+    const span = probe.probes.find((s) => s.start <= at && at < s.end);
+    // The gate passed this text under these options, so a diagnostic
+    // outside the probes is the pass's own bug, not the author's.
+    /* v8 ignore next 4 -- the gate passed the same text; only a bug in the pass reports outside the probes */
+    if (span === undefined)
+      throw new Error(
+        `${parsed.file}: the probe program reports ${rendered} outside the probes`,
+      );
+    note(span.annotation, rendered);
+  }
+  for (const span of probe.probes) {
+    if (faults.has(span.annotation)) continue;
+    for (const atom of probe.atoms) {
+      if (atom.annotation !== span.annotation) continue;
+      for (const name of unexportedReferences(
+        sf,
+        atom,
+        program,
+        checker,
+        parsed.exports,
+      )) {
         note(
           atom.annotation,
-          `in atom \`${atomText(parsed, atom)}\`: ${rendered}`,
+          `in atom \`${atomText(parsed, atom)}\`: '${name}' is not exported from ${parsed.file}; ` +
+            "a formula may name only the module's exports and the host's standard globals",
         );
-        continue;
-      }
-      const span = probe.probes.find((s) => s.start <= at && at < s.end);
-      // The gate passed this text under these options, so a diagnostic
-      // outside the probes is the pass's own bug, not the author's.
-      /* v8 ignore next 4 -- the gate passed the same text; only a bug in the pass reports outside the probes */
-      if (span === undefined)
-        throw new Error(
-          `${parsed.file}: the probe program reports ${rendered} outside the probes`,
-        );
-      note(span.annotation, rendered);
-    }
-    const checker = program.getTypeChecker();
-    for (const span of probe.probes) {
-      if (faults.has(span.annotation)) continue;
-      for (const atom of probe.atoms) {
-        if (atom.annotation !== span.annotation) continue;
-        for (const name of unexportedReferences(
-          sf,
-          atom,
-          program,
-          checker,
-          parsed.exports,
-        )) {
-          note(
-            atom.annotation,
-            `in atom \`${atomText(parsed, atom)}\`: '${name}' is not exported from ${parsed.file}; ` +
-              "a formula may name only the module's exports and the host's standard globals",
-          );
-        }
       }
     }
-    const invalid: InvalidAnnotation[] = [];
-    for (const [i, messages] of [...faults].sort(([a], [b]) => a - b)) {
-      const a = parsed.annotations[i]!.raw;
-      invalid.push({
-        propertyName: a.propertyName,
-        functionName: a.functionName,
-        ...(a.className !== undefined
-          ? { className: a.className, isStatic: a.isStatic }
-          : {}),
-        line: a.line,
-        message: `@ensures{${a.propertyName}}: ${messages.join("; ")}`,
-      });
-      result.refused.add(annotationKey(parsed.file, a));
-    }
-    if (invalid.length > 0) result.invalid.push({ file: parsed.file, invalid });
   }
-  return result;
+  const invalid: InvalidAnnotation[] = [];
+  for (const [i, messages] of [...faults].sort(([a], [b]) => a - b)) {
+    const a = parsed.annotations[i]!.raw;
+    invalid.push({
+      propertyName: a.propertyName,
+      functionName: a.functionName,
+      ...(a.className !== undefined
+        ? { className: a.className, isStatic: a.isStatic }
+        : {}),
+      line: a.line,
+      message: `@ensures{${a.propertyName}}: ${messages.join("; ")}`,
+    });
+    result.refused.add(annotationKey(parsed.file, a));
+  }
+  return invalid;
 }
 
 function atomText(parsed: ParsedFile, span: AtomSpan): string {
   const formula = parsed.annotations[span.annotation]!.parsed!.formula;
   return atomsOf(formula)[span.atom]!.text;
-}
-
-/** The gate's program with each probed file's text replaced: unchanged
- * files keep the gate's SourceFile objects, so only the probed ones are
- * parsed and checked again. */
-function probeProgram(
-  checked: CheckedProgram,
-  probes: Map<string, { probe: Probe }>,
-): ts.Program {
-  const host = ts.createCompilerHost(checked.options);
-  const fallback = host.getSourceFile;
-  host.getSourceFile = (fileName, languageVersion, onError, shouldCreate) => {
-    const p = probes.get(fileName);
-    if (p !== undefined)
-      return ts.createSourceFile(fileName, p.probe.text, languageVersion, true);
-    return (
-      checked.program.getSourceFile(fileName) ??
-      /* v8 ignore next -- both programs have the same roots, so the gate's has every file this one asks for */
-      fallback(fileName, languageVersion, onError, shouldCreate)
-    );
-  };
-  const readFile = host.readFile;
-  host.readFile = (fileName) =>
-    probes.get(fileName)?.probe.text ?? readFile(fileName);
-  return ts.createProgram({
-    rootNames: checked.rootNames,
-    options: checked.options,
-    host,
-    oldProgram: checked.program,
-  });
 }
 
 /** The identifiers in one atom that name neither something bound inside
@@ -273,7 +261,7 @@ function unexportedReferences(
   sf: ts.SourceFile,
   atom: AtomSpan,
   program: ts.Program,
-  checker: ts.TypeChecker,
+  checker: ts.Checker,
   exports: Set<string>,
 ): string[] {
   const found: string[] = [];
@@ -284,7 +272,7 @@ function unexportedReferences(
       const isPropName = ts.isPropertyAccessExpression(p) && p.name === node;
       const isQualified = ts.isQualifiedName(p) && p.right === node;
       const isObjKey = ts.isPropertyAssignment(p) && p.name === node;
-      const isBinding = ts.isParameter(p) && p.name === node;
+      const isBinding = ts.isParameterDeclaration(p) && p.name === node;
       if (!isPropName && !isQualified && !isObjKey && !isBinding) {
         const name = node.text;
         if (
@@ -306,14 +294,13 @@ function admitted(
   sf: ts.SourceFile,
   atom: AtomSpan,
   program: ts.Program,
-  checker: ts.TypeChecker,
+  checker: ts.Checker,
   exports: Set<string>,
 ): boolean {
   const symbol = checker.getSymbolAtLocation(node);
   /* v8 ignore next -- an unresolved name is TS2304, reported before this rule runs */
   if (symbol === undefined) return true;
-  /* v8 ignore next -- a name the checker resolves has a declaration to resolve to */
-  return (symbol.declarations ?? []).every((d) => {
+  return ts.declarationsOf(symbol).every((d) => {
     const home = d.getSourceFile();
     if (program.isSourceFileDefaultLibrary(home)) return true;
     if (home !== sf) return false;

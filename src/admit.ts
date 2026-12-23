@@ -139,8 +139,9 @@ export function readFormulas(files: string[]): ParsedFile[] {
 
 /**
  * Resolve `patterns` (or discover the tsconfig's files), type check the
- * whole project under lakatos's required options with `cacheFile` as the
- * incremental build info, and type every formula's atoms. Throws LemmaError
+ * whole project under lakatos's required options, and type every formula's
+ * atoms. `cacheFile` is passed to the gate, which no longer uses it (see
+ * `typecheckProject`). Throws LemmaError
  * when resolution comes up empty or a formula cannot be read. Notes go to
  * `note` as they arise, so the ones made before a throw still reach stderr.
  */

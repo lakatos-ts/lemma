@@ -307,8 +307,8 @@ const NOT_CLEAN =
  * `admit` takes them: the project is type checked once, under its own
  * tsconfig.json with lakatos's required options forced on top, every
  * formula in the files the check covered is read and typed, and each of
- * those files is documented by `admittedDocument`. `tsBuildInfoFile` is
- * the gate's cache, as `typecheckProject` takes it.
+ * those files is documented by `admittedDocument`. `tsBuildInfoFile` goes
+ * to `typecheckProject`, which accepts it and no longer uses it.
  */
 export function checkDocuments(
   files: readonly string[],

@@ -176,14 +176,17 @@ describe("typecheckProject: malformed tsconfig", () => {
   });
 });
 
-describe("typecheckProject: incremental build info", () => {
+describe("typecheckProject: a build-info path", () => {
   useTempProject("lemma-tc-incr-", {
     "tsconfig.json": JSON.stringify({ include: ["src"] }),
     "src/a.ts": "export function id(x: number): number {\n  return x;\n}\n",
   });
 
   it(
-    "persists the build info and stays correct across edits",
+    // TypeScript 7's API keeps no build info on disk. The path is still
+    // taken, so a caller that passes one keeps working, and every check
+    // is a fresh one.
+    "writes nothing there and stays correct across edits",
     // Three full program constructions, each parsing the default lib
     // declarations: the default budget does not fit them on an instrumented
     // CI runner, where every pass costs several times what it does locally.
@@ -193,8 +196,7 @@ describe("typecheckProject: incremental build info", () => {
       expect(typecheckProject(process.cwd(), info)).toMatchObject({
         kind: "clean",
       });
-      expect(fs.existsSync(info)).toBe(true);
-      // A cached verdict must not survive the edit that invalidates it.
+      expect(fs.existsSync(info)).toBe(false);
       fs.writeFileSync("src/a.ts", 'export const a: number = "no";\n');
       const second = typecheckProject(process.cwd(), info);
       expect(second.kind).toBe("failed");
