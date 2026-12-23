@@ -10,9 +10,12 @@
 
 import {
   type Declaration,
+  type Decorator,
+  isDecorator,
   type Node,
   NodeFlags,
   ScriptKind,
+  SyntaxKind,
 } from "typescript/ast";
 import { type SourceFile } from "typescript/ast";
 import { createFileSystem } from "typescript/fs";
@@ -132,6 +135,32 @@ export function declarationsOf(symbol: Symbol): readonly Declaration[] {
   return symbol.declarations
     .map((handle) => handle.resolve())
     .filter((node) => node !== undefined);
+}
+
+/** A node's decorators. They are among its `modifiers` on 7, which has
+ * no `getDecorators`; `getModifiers` leaves them out, as it did. */
+export function getDecorators(node: Node): readonly Decorator[] {
+  const modifiers: readonly Node[] =
+    (node as { modifiers?: readonly Node[] }).modifiers ?? [];
+  return modifiers.filter(isDecorator);
+}
+
+/** The proper name of each SyntaxKind: plain reverse lookup can land on a
+ * First-/Last- range marker sharing the same value, so pick the first
+ * non-marker name per value. Every kind has one. */
+const KIND_NAMES = new Map<number, string>();
+for (const [name, value] of Object.entries(SyntaxKind)) {
+  if (
+    typeof value === "number" &&
+    !/^(First|Last)[A-Z]/.test(name) &&
+    !KIND_NAMES.has(value)
+  ) {
+    KIND_NAMES.set(value, name);
+  }
+}
+
+export function kindName(kind: SyntaxKind): string {
+  return KIND_NAMES.get(kind)!;
 }
 
 /** `ts.forEachChild` as the free function it was on 6.x. */
