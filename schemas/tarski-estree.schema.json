@@ -337,6 +337,7 @@
         { "$ref": "#/definitions/StringLiteral" },
         { "$ref": "#/definitions/Identifier" },
         { "$ref": "#/definitions/ThisExpression" },
+        { "$ref": "#/definitions/MetaProperty" },
         { "$ref": "#/definitions/UnaryExpression" },
         { "$ref": "#/definitions/UpdateExpression" },
         { "$ref": "#/definitions/BinaryExpression" },
@@ -540,6 +541,34 @@
         "type": { "const": "ThisExpression" }
       },
       "required": ["type"],
+      "additionalProperties": false
+    },
+
+    "MetaProperty": {
+      "description": "`new.target`, and nothing else: `import.meta` belongs to a module and is `Unsupported`, so the two identifiers are fixed.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "MetaProperty" },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "type": { "const": "Identifier" },
+            "name": { "const": "new" }
+          },
+          "required": ["type", "name"],
+          "additionalProperties": false
+        },
+        "property": {
+          "type": "object",
+          "properties": {
+            "type": { "const": "Identifier" },
+            "name": { "const": "target" }
+          },
+          "required": ["type", "name"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["type", "meta", "property"],
       "additionalProperties": false
     },
 

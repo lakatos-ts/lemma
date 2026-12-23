@@ -1,0 +1,287 @@
+{
+  "type": "Program",
+  "sourceType": "script",
+  "body": [
+    {
+      "type": "ExpressionStatement",
+      "expression": {
+        "type": "Literal",
+        "value": "use strict",
+        "raw": "\"use strict\""
+      },
+      "directive": "use strict"
+    },
+    {
+      "type": "FunctionDeclaration",
+      "id": {
+        "type": "Identifier",
+        "name": "f"
+      },
+      "params": [],
+      "body": {
+        "type": "BlockStatement",
+        "body": [
+          {
+            "type": "ReturnStatement",
+            "argument": {
+              "type": "MetaProperty",
+              "meta": {
+                "type": "Identifier",
+                "name": "new"
+              },
+              "property": {
+                "type": "Identifier",
+                "name": "target"
+              }
+            }
+          }
+        ]
+      },
+      "async": false,
+      "generator": false
+    },
+    {
+      "type": "ClassDeclaration",
+      "id": {
+        "type": "Identifier",
+        "name": "A"
+      },
+      "superClass": null,
+      "body": {
+        "type": "ClassBody",
+        "body": [
+          {
+            "type": "MethodDefinition",
+            "key": {
+              "type": "Identifier",
+              "name": "constructor"
+            },
+            "value": {
+              "type": "FunctionExpression",
+              "id": null,
+              "params": [],
+              "body": {
+                "type": "BlockStatement",
+                "body": [
+                  {
+                    "type": "ExpressionStatement",
+                    "expression": {
+                      "type": "AssignmentExpression",
+                      "operator": "=",
+                      "left": {
+                        "type": "MemberExpression",
+                        "object": {
+                          "type": "ThisExpression"
+                        },
+                        "property": {
+                          "type": "Identifier",
+                          "name": "seen"
+                        },
+                        "computed": false
+                      },
+                      "right": {
+                        "type": "MetaProperty",
+                        "meta": {
+                          "type": "Identifier",
+                          "name": "new"
+                        },
+                        "property": {
+                          "type": "Identifier",
+                          "name": "target"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "type": "ExpressionStatement",
+                    "expression": {
+                      "type": "AssignmentExpression",
+                      "operator": "=",
+                      "left": {
+                        "type": "MemberExpression",
+                        "object": {
+                          "type": "ThisExpression"
+                        },
+                        "property": {
+                          "type": "Identifier",
+                          "name": "viaArrow"
+                        },
+                        "computed": false
+                      },
+                      "right": {
+                        "type": "CallExpression",
+                        "callee": {
+                          "type": "ArrowFunctionExpression",
+                          "id": null,
+                          "params": [],
+                          "body": {
+                            "type": "MetaProperty",
+                            "meta": {
+                              "type": "Identifier",
+                              "name": "new"
+                            },
+                            "property": {
+                              "type": "Identifier",
+                              "name": "target"
+                            }
+                          },
+                          "expression": true,
+                          "async": false,
+                          "generator": false
+                        },
+                        "arguments": []
+                      }
+                    }
+                  }
+                ]
+              },
+              "async": false,
+              "generator": false
+            },
+            "kind": "constructor",
+            "computed": false,
+            "static": false
+          }
+        ]
+      }
+    },
+    {
+      "type": "ClassDeclaration",
+      "id": {
+        "type": "Identifier",
+        "name": "B"
+      },
+      "superClass": {
+        "type": "Identifier",
+        "name": "A"
+      },
+      "body": {
+        "type": "ClassBody",
+        "body": []
+      }
+    },
+    {
+      "type": "VariableDeclaration",
+      "kind": "var",
+      "declarations": [
+        {
+          "type": "VariableDeclarator",
+          "id": {
+            "type": "Identifier",
+            "name": "plain"
+          },
+          "init": {
+            "type": "BinaryExpression",
+            "operator": "===",
+            "left": {
+              "type": "CallExpression",
+              "callee": {
+                "type": "Identifier",
+                "name": "f"
+              },
+              "arguments": []
+            },
+            "right": {
+              "type": "Identifier",
+              "name": "undefined"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "VariableDeclaration",
+      "kind": "var",
+      "declarations": [
+        {
+          "type": "VariableDeclarator",
+          "id": {
+            "type": "Identifier",
+            "name": "constructed"
+          },
+          "init": {
+            "type": "BinaryExpression",
+            "operator": "instanceof",
+            "left": {
+              "type": "NewExpression",
+              "callee": {
+                "type": "Identifier",
+                "name": "f"
+              },
+              "arguments": []
+            },
+            "right": {
+              "type": "Identifier",
+              "name": "f"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "type": "VariableDeclaration",
+      "kind": "var",
+      "declarations": [
+        {
+          "type": "VariableDeclarator",
+          "id": {
+            "type": "Identifier",
+            "name": "derived"
+          },
+          "init": {
+            "type": "LogicalExpression",
+            "operator": "&&",
+            "left": {
+              "type": "BinaryExpression",
+              "operator": "===",
+              "left": {
+                "type": "MemberExpression",
+                "object": {
+                  "type": "NewExpression",
+                  "callee": {
+                    "type": "Identifier",
+                    "name": "B"
+                  },
+                  "arguments": []
+                },
+                "property": {
+                  "type": "Identifier",
+                  "name": "seen"
+                },
+                "computed": false
+              },
+              "right": {
+                "type": "Identifier",
+                "name": "B"
+              }
+            },
+            "right": {
+              "type": "BinaryExpression",
+              "operator": "===",
+              "left": {
+                "type": "MemberExpression",
+                "object": {
+                  "type": "NewExpression",
+                  "callee": {
+                    "type": "Identifier",
+                    "name": "B"
+                  },
+                  "arguments": []
+                },
+                "property": {
+                  "type": "Identifier",
+                  "name": "viaArrow"
+                },
+                "computed": false
+              },
+              "right": {
+                "type": "Identifier",
+                "name": "B"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
