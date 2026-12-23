@@ -9,7 +9,7 @@
 // `Unsupported`: a script that is a `SyntaxError` is one wherever the
 // offending construct sits.
 
-import ts from "typescript";
+import ts from "typescript6";
 import { parseErrorAt } from "./parse-error.js";
 
 /** What the current position may spell. */

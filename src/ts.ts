@@ -1,0 +1,143 @@
+// The compiler seam: the one module that imports TypeScript 7.
+//
+// TypeScript 7 has no single `ts` namespace. Its syntax tree, guards and
+// scanner are plain JavaScript in `typescript/ast`; parsing, programs,
+// the checker and transpilation are requests to the native compiler,
+// which `typescript/sync` runs as a child process. A module that wants
+// the compiler writes `import * as ts from "./ts.js"` and finds both
+// halves under the names it used on 6.x, with the differences that are
+// not renames gathered here as functions.
+
+import {
+  type Declaration,
+  type Node,
+  NodeFlags,
+  ScriptKind,
+} from "typescript/ast";
+import { type SourceFile } from "typescript/ast";
+import { createFileSystem } from "typescript/fs";
+import { API, type Diagnostic, type Symbol } from "typescript/sync";
+
+export * from "typescript/ast";
+export {
+  API,
+  type Checker,
+  type CompilerOptions,
+  type Diagnostic,
+  DiagnosticCategory,
+  flattenDiagnosticMessage,
+  ModuleKind,
+  type NodeHandle,
+  type ParsedCommandLine,
+  type Program,
+  type Project,
+  type RawCompilerOptions,
+  type Snapshot,
+  type Symbol,
+  SymbolFlags,
+  type Type,
+  TypeFlags,
+} from "typescript/sync";
+
+let api: API | undefined;
+
+/**
+ * The compiler process, started on first use and shared from then on.
+ *
+ * Nothing has to close it: an open one does not keep Node alive. A
+ * caller that wants the child gone before its own exit calls
+ * {@link closeCompiler}.
+ */
+export function compiler(): API {
+  return (api ??= new API());
+}
+
+/** Stop the compiler process, if one was started. The next use starts
+ * another. */
+export function closeCompiler(): void {
+  api?.close();
+  api = undefined;
+}
+
+/**
+ * Parse `text` on its own, in no program.
+ *
+ * The tree is decoded on this side of the wire, so it outlives the
+ * compiler's copy, which is released before this returns: a caller holds
+ * a `SourceFile` and nothing to dispose.
+ */
+export function createSourceFile(
+  fileName: string,
+  text: string,
+  scriptKind: ScriptKind = ScriptKind.TS,
+): SourceFile {
+  const lease = compiler().createSourceFile(fileName, text, { scriptKind });
+  lease.dispose();
+  return lease.sourceFile;
+}
+
+/** Whether the parser reported anything in `sf`: what an empty
+ * `parseDiagnostics` answered on 6.x. */
+export function hasSyntaxError(sf: SourceFile): boolean {
+  return (sf.flags & NodeFlags.ThisNodeOrAnySubNodesHasError) !== 0;
+}
+
+/** Where the fragments {@link syntaxErrors} checks live. Nothing is
+ * written there: the directory exists only in the request's filesystem. */
+const FRAGMENT_DIR = "/__lemma_fragment__";
+
+/** tsc's "this is only allowed in a TypeScript file" family. A program
+ * reports them among a `.js` file's syntactic diagnostics; the parser
+ * itself never did, and the bridge reads a stripped file that has none. */
+const isJsOnlyDiagnostic = (d: Diagnostic): boolean =>
+  d.code >= 8000 && d.code <= 8999;
+
+/**
+ * The parser's diagnostics for `text`, in source order: 6.x's
+ * `parseDiagnostics`, which a standalone 7 parse keeps only as error
+ * flags.
+ *
+ * It costs a one-file program over an in-memory filesystem, so ask
+ * {@link hasSyntaxError} first and come here for the message.
+ */
+export function syntaxErrors(
+  text: string,
+  scriptKind: ScriptKind = ScriptKind.TS,
+): readonly Diagnostic[] {
+  const name = `${FRAGMENT_DIR}/fragment.${scriptKind === ScriptKind.JS ? "js" : "ts"}`;
+  const snapshot = compiler().createSnapshot({
+    fileSystem: createFileSystem([[name, text]]),
+    createPrograms: [
+      {
+        rootFiles: [name],
+        compilerOptions: { noLib: true, noResolve: true, allowJs: true },
+      },
+    ],
+  });
+  try {
+    const program = snapshot.getProjects()[0]!.program;
+    return program
+      .getSyntacticDiagnostics(name)
+      .filter((d) => !isJsOnlyDiagnostic(d));
+  } finally {
+    snapshot.dispose();
+  }
+}
+
+/** A symbol's declarations as nodes. On 7 a symbol holds handles, and
+ * each resolves to the node of the tree its program already gave out. A
+ * handle whose file its project no longer has resolves to nothing and is
+ * left out. */
+export function declarationsOf(symbol: Symbol): readonly Declaration[] {
+  return symbol.declarations
+    .map((handle) => handle.resolve())
+    .filter((node) => node !== undefined);
+}
+
+/** `ts.forEachChild` as the free function it was on 6.x. */
+export function forEachChild<T>(
+  node: Node,
+  visitor: (node: Node) => T,
+): T | undefined {
+  return node.forEachChild(visitor);
+}

@@ -11,7 +11,7 @@
 // evaluator at all. A syntax error is what tsc's parser reports, and the
 // early errors it leaves to its checker that `early-errors.ts` finds.
 
-import ts from "typescript";
+import ts from "typescript6";
 import { checkEarlyErrors } from "./early-errors.js";
 import { ParseError, parseErrorAt } from "./parse-error.js";
 import { kindName } from "./readings.js";

@@ -42,7 +42,8 @@
     "prepack": "npm run build"
   },
   "dependencies": {
-    "typescript": "^6.0.3"
+    "typescript": "^7.1.2",
+    "typescript6": "npm:typescript@^6.0.3"
   },
   "peerDependencies": {
     "fast-check": "^4.8.0"

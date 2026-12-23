@@ -1,4 +1,4 @@
-import ts from "typescript";
+import ts from "typescript6";
 import * as fs from "node:fs";
 import { qualifiedName } from "./qualified-name.js";
 import type { ClassInfo, ClassTable } from "./class-domain.js";

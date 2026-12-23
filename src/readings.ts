@@ -3,7 +3,7 @@
 // and the guard-chain shape of a Lemma formula, with its connectives
 // composed as JS.
 
-import ts from "typescript";
+import ts from "typescript6";
 import type { Binder } from "./binder.js";
 import type { Formula } from "./formula-ast.js";
 

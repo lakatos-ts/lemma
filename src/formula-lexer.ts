@@ -1,4 +1,4 @@
-import ts from "typescript";
+import ts from "typescript6";
 import { LemmaError } from "./errors.js";
 
 export type FTokenKind =

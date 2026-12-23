@@ -1,6 +1,6 @@
 // The one error that stops the parser bridge, and how it names a position.
 
-import type ts from "typescript";
+import type ts from "typescript6";
 
 /** A source file that does not parse. */
 export class ParseError extends Error {

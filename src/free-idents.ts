@@ -1,4 +1,4 @@
-import ts from "typescript";
+import ts from "typescript6";
 
 /** The identifiers an atom references by name: every identifier that is
  * not a property name, the right of a qualified name, or an object key.

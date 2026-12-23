@@ -8,7 +8,7 @@
 // the artifact's AST is what the evaluator would run. It lives here because it is the bridge's input, and one
 // function should have one home.
 
-import ts from "typescript";
+import ts from "typescript6";
 
 /** The `"use strict";` directive `exe` guarantees. */
 const STRICT_DIRECTIVE = '"use strict";\n';

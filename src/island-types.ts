@@ -1,4 +1,4 @@
-import ts from "typescript";
+import ts from "typescript6";
 import * as path from "node:path";
 import type { Binder } from "./binder.js";
 import type { ClassTable } from "./class-domain.js";

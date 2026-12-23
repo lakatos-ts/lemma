@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import * as path from "node:path";
-import ts from "typescript";
+import ts from "typescript6";
 import { parsedTsconfig } from "./discover.js";
 
 /** One type-check finding. `file` is cwd-relative and absent for

@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import ts from "typescript";
+import ts from "typescript6";
 import type { Binder } from "./binder.js";
 import {
   clampedEndpoints,

@@ -1,6 +1,6 @@
 import { existsSync, globSync } from "node:fs";
 import * as path from "node:path";
-import ts from "typescript";
+import ts from "typescript6";
 import { LemmaError } from "./errors.js";
 
 const TS_EXT = /\.(ts|tsx|mts|cts)$/;
