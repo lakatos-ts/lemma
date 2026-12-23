@@ -1,7 +1,5 @@
 // The one error that stops the parser bridge, and how it names a position.
 
-import type ts from "typescript6";
-
 /** A source file that does not parse. */
 export class ParseError extends Error {
   constructor(message: string) {
@@ -10,12 +8,21 @@ export class ParseError extends Error {
   }
 }
 
+/** What a source file is asked for here: tsc's own, of either major
+ * version, answers it. */
+interface Positions {
+  getLineAndCharacterOfPosition(position: number): {
+    line: number;
+    character: number;
+  };
+}
+
 /** A `ParseError` for `message` at offset `start` of `sf`, spelled
  * `file:line:column: message` with both counted from one. `fileName` is
  * the name the caller gave, which `sf.fileName` is not: tsc normalizes
  * it. */
 export function parseErrorAt(
-  sf: ts.SourceFile,
+  sf: Positions,
   fileName: string,
   start: number,
   message: string,
