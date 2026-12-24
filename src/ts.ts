@@ -11,6 +11,8 @@
 import {
   type Declaration,
   type Decorator,
+  getLeadingCommentRanges,
+  getTrailingCommentRanges,
   isDecorator,
   type Node,
   NodeFlags,
@@ -75,15 +77,76 @@ export function closeCompiler(): void {
  * The tree is decoded on this side of the wire, so it outlives the
  * compiler's copy, which is released before this returns: a caller holds
  * a `SourceFile` and nothing to dispose.
+ *
+ * A JavaScript file is parsed as its author wrote it, with its JSDoc
+ * read as plain comments: see {@link withoutJSDoc}. Its `text` is then
+ * the source with one character of each such comment changed, and every
+ * position is where the source has it.
  */
 export function createSourceFile(
   fileName: string,
   text: string,
   scriptKind: ScriptKind = ScriptKind.TS,
 ): SourceFile {
+  const sf = parse(fileName, text, scriptKind);
+  if (scriptKind !== ScriptKind.JS || !text.includes("/**")) return sf;
+  const plain = withoutJSDoc(sf, text);
+  return plain === text ? sf : parse(fileName, plain, scriptKind);
+}
+
+function parse(
+  fileName: string,
+  text: string,
+  scriptKind: ScriptKind,
+): SourceFile {
   const lease = compiler().createSourceFile(fileName, text, { scriptKind });
   lease.dispose();
   return lease.sourceFile;
+}
+
+/**
+ * `text`, the source of the JavaScript file `sf`, with each JSDoc comment
+ * the parser attached to a node made a plain one: its `/**` becomes
+ * `/*+`, so nothing moves.
+ *
+ * On 7 the parser rewrites a JavaScript file's tree from its JSDoc, for
+ * the checker's sake: a `@type` is a type annotation, `@this` a
+ * parameter, `@overload` a declaration, `@typedef` and `@import`
+ * statements, `@private` a modifier, and a `@type` before a parenthesis
+ * an `as`. 6.x kept all of it off to the side. None of it is in the
+ * program, the parse has no option to leave it out, and 7.1.2 decodes
+ * some of it wrongly besides: a function declaration under `@type`
+ * answers `.body` with the type (lakatos-ts/lemma#16). So the comments go
+ * instead, and the file is parsed again.
+ *
+ * The comments are found from the tree, not by searching the text: only
+ * the parser knows that a `/**` is a comment and not part of a string, a
+ * template or a regular expression.
+ */
+function withoutJSDoc(sf: SourceFile, text: string): string {
+  const starts: number[] = [];
+  const visit = (node: Node): void => {
+    if ((node.flags & NodeFlags.HasJSDoc) !== 0) {
+      // A comment on the line its node starts on is a trailing one of
+      // whatever came before, to the scanner; the rest are leading.
+      for (const range of [
+        ...(getTrailingCommentRanges(text, node.pos) ?? []),
+        ...(getLeadingCommentRanges(text, node.pos) ?? []),
+      ]) {
+        // `/**/` is an empty comment, and no JSDoc.
+        if (text.startsWith("/**", range.pos) && range.end - range.pos > 4) {
+          starts.push(range.pos);
+        }
+      }
+    }
+    node.forEachChild(visit);
+  };
+  visit(sf);
+  let plain = text;
+  for (const start of starts) {
+    plain = `${plain.slice(0, start + 2)}+${plain.slice(start + 3)}`;
+  }
+  return plain;
 }
 
 /** Whether the parser reported anything in `sf`: what an empty
