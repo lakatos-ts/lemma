@@ -41,15 +41,3 @@ is the whole public surface; everything else under `src/` is internal.
 Lemma depends on `typescript`, takes `fast-check` as a peer (its range and
 string-pattern arbitraries must share the generated tests' copy), and
 depends on nothing else in this repository.
-
-That `typescript` is version 7, whose compiler is a native program: the
-package brings it in as an optional dependency for the platform it is
-installed on, and lemma runs it as a child process. An install that
-leaves optional dependencies out (`npm install --omit=optional`) has no
-compiler, and lemma cannot parse or type check without one. The child
-does not keep Node alive, so nothing has to be closed.
-
-The type check is a fresh one every time. `--tsbuildinfo` and
-`typecheckProject`'s second argument are still accepted, for callers
-that pass them, and nothing is read or written there: TypeScript 7's
-API keeps no build info.

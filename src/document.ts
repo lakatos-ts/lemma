@@ -28,11 +28,7 @@ import { ParseError, parseScript, type Program } from "./estree.js";
 import { typeFormulas, type ParsedFile } from "./island-types.js";
 import { annotationKey, qualifiedName } from "./qualified-name.js";
 import { stripTypes } from "./strip-types.js";
-import {
-  releaseChecked,
-  type TypecheckDiagnostic,
-  typecheckProject,
-} from "./typecheck.js";
+import { type TypecheckDiagnostic, typecheckProject } from "./typecheck.js";
 
 /** Bumped on every change a reader of an older document would misread.
  * 1: every `check` document carries `annotations`, each with its outcome. */
@@ -317,8 +313,8 @@ const NOT_CLEAN =
  * `admit` takes them: the project is type checked once, under its own
  * tsconfig.json with lakatos's required options forced on top, every
  * formula in the files the check covered is read and typed, and each of
- * those files is documented by `admittedDocument`. `tsBuildInfoFile` goes
- * to `typecheckProject`, which accepts it and no longer uses it.
+ * those files is documented by `admittedDocument`. `tsBuildInfoFile` is
+ * the gate's cache, as `typecheckProject` takes it.
  */
 export function checkDocuments(
   files: readonly string[],
@@ -373,7 +369,6 @@ export function checkDocuments(
     formulas.push(...read);
   }
   const typed = typeFormulas(formulas, check.checked);
-  releaseChecked(check);
   const typingOf = new Map(typed.invalid.map((t) => [t.file, t.invalid]));
   return files.map((file) => {
     const answer = answers.get(file);

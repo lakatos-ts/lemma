@@ -38,8 +38,8 @@ options:
   --jsonl               one compact document per line, for any number of
                         files; without it, exactly one file, printed
                         indented
-  --tsbuildinfo <file>  accepted and unused: the gate kept an incremental
-                        cache here on TypeScript 6, and keeps none on 7
+  --tsbuildinfo <file>  check reads and writes the gate's incremental
+                        cache here
   -h, --help            show this help
 
 exit status: 0 when every file has a program, 1 when any was refused,
