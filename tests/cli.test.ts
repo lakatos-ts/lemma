@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
-import { admit, refusalsOf } from "../src/admit.js";
+import { admit, NO_TSCONFIG, refusalsOf } from "../src/admit.js";
 import { main } from "../src/cli.js";
 import { extract } from "../src/extract.js";
 import {
@@ -651,10 +651,20 @@ describe("lemma check: no tsconfig refuses every annotation", () => {
         line: 1,
         outcome: "refused",
         cause: "gate",
-        error:
-          "no tsconfig.json: lakatos type checks the program before analyzing it and needs the project's compiler options to do so",
+        error: NO_TSCONFIG,
       },
     ]);
+  });
+
+  it("says the same thing for the file as for each annotation", () => {
+    const d = parsed(invoke("check", "a.ts").stdout);
+    expect(d.message).toBe(NO_TSCONFIG);
+  });
+
+  it("says what to do about it", () => {
+    expect(NO_TSCONFIG).toBe(
+      "no tsconfig.json: lakatos type checks the program before analyzing it and needs the project's compiler options; add a tsconfig.json to the directory you run it from",
+    );
   });
 });
 

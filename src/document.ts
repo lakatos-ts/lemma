@@ -305,10 +305,6 @@ export function admittedDocument(
   };
 }
 
-const NO_TSCONFIG_DOC =
-  "no tsconfig.json: the program is type checked before it is parsed, " +
-  "and the project's compiler options are needed to do so";
-
 const NOT_CLEAN =
   "the program does not type check under lakatos's required options";
 
@@ -331,7 +327,7 @@ export function checkDocuments(
   );
   if (check.kind === "missing")
     return files.map((file) => ({
-      ...refused(file, true, "no-tsconfig", NO_TSCONFIG_DOC),
+      ...refused(file, true, "no-tsconfig", NO_TSCONFIG),
       annotations: gateRefusals(file, NO_TSCONFIG),
     }));
   if (check.kind === "failed") {
