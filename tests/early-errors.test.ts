@@ -628,3 +628,124 @@ describe("early errors: a private name declared twice", () => {
     );
   });
 });
+
+const DELETE_PRIVATE =
+  /The operand of a 'delete' operator cannot be a private identifier\./;
+
+describe("early errors: `delete` of a private member", () => {
+  it.each([
+    ["`this`'s", "class C { #x; m() { delete this.#x; } }"],
+    ["another object's", "class C { #x; m(o) { delete o.#x; } }"],
+    ["one in parentheses", "class C { #x; m() { delete (this.#x); } }"],
+    ["one in two pairs", "class C { #x; m(o) { delete ((o.#x)); } }"],
+    ["a static one", "class C { static #x; static m() { delete C.#x; } }"],
+    ["a method", "class C { #m() {} n() { delete this.#m; } }"],
+    [
+      "one in a nested arrow",
+      "class C { #x; m() { return (o) => delete o.#x; } }",
+    ],
+    ["one in a field initializer", "class C { #x; y = delete this.#x; }"],
+    ["one of a longer chain", "class C { #x; m(o) { delete o.p.#x; } }"],
+  ])("refuses %s", (_what, source) => {
+    expect(refusal(source)).toMatch(DELETE_PRIVATE);
+  });
+
+  it.each([
+    ["a public member", "class C { #x; m() { delete this.x; } }"],
+    ["a string key", 'class C { #x; m() { delete this["#x"]; } }'],
+    [
+      "a member of a private member",
+      "class C { #x; m() { delete this.#x.y; } }",
+    ],
+    [
+      "an element of a private member",
+      "class C { #x; m() { delete this.#x[0]; } }",
+    ],
+    ["a comma expression", "class C { #x; m() { delete (0, this.#x); } }"],
+    [
+      "a call of a private method",
+      "class C { #m() {} n() { delete this.#m(); } }",
+    ],
+    ["an `in` check", "class C { #x; m(o) { delete (#x in o); } }"],
+  ])("allows %s", (_what, source) => {
+    expect(refusal(source)).toBeNull();
+  });
+
+  it("names the position of the member, inside any parentheses", () => {
+    expect(refusal("class C { #x; m() { delete this.#x; } }")).toMatch(
+      /^early\.js:1:28: /,
+    );
+    expect(
+      refusal("class C {\n  #x;\n  m(o) {\n    delete ((o.#x));\n  }\n}"),
+    ).toMatch(/^early\.js:4:14: /);
+  });
+
+  it("is reported ahead of a name no class declares", () => {
+    expect(refusal("class C { m() { delete this.#x; } }")).toMatch(
+      DELETE_PRIVATE,
+    );
+    expect(refusal("delete o.#x;")).toMatch(DELETE_PRIVATE);
+  });
+
+  it("is found inside an `Unsupported` subtree", () => {
+    expect(refusal("class C { #x; m(a, o) { a?.[delete o.#x]; } }")).toMatch(
+      DELETE_PRIVATE,
+    );
+  });
+});
+
+const RESERVED_CONSTRUCTOR = /'#constructor' is a reserved word\./;
+
+describe("early errors: a member named `#constructor`", () => {
+  it.each([
+    ["a field", "class C { #constructor; }"],
+    ["a field with an initializer", "class C { #constructor = 1; }"],
+    ["a method", "class C { #constructor() {} }"],
+    ["a generator method", "class C { *#constructor() {} }"],
+    ["an async method", "class C { async #constructor() {} }"],
+    ["a getter", "class C { get #constructor() { return 1; } }"],
+    ["a setter", "class C { set #constructor(v) {} }"],
+    ["an `accessor` field", "class C { accessor #constructor; }"],
+    ["a static field", "class C { static #constructor; }"],
+    ["a static method", "class C { static #constructor() {} }"],
+    ["a static getter", "class C { static get #constructor() { return 1; } }"],
+    ["a static setter", "class C { static set #constructor(v) {} }"],
+    ["a static `accessor` field", "class C { static accessor #constructor; }"],
+    ["a class expression's field", "(class { #constructor; });"],
+    ["an inner class's field", "class C { m() { class D { #constructor; } } }"],
+  ])("refuses %s", (_what, source) => {
+    expect(refusal(source)).toMatch(RESERVED_CONSTRUCTOR);
+  });
+
+  it.each([
+    ["a constructor", "class C { constructor() {} }"],
+    ["a use of `constructor`", "class C { m() { return this.constructor; } }"],
+    ["an object literal's `constructor`", "({ constructor: 1 });"],
+    ["a string key", 'class C { "#constructor"; }'],
+    ["a string-keyed method", 'class C { "#constructor"() {} }'],
+    ["a computed key", 'class C { ["#constructor"]() {} }'],
+    ["a longer private name", "class C { #constructors; #constructor2; }"],
+  ])("allows %s", (_what, source) => {
+    expect(refusal(source)).toBeNull();
+  });
+
+  it("names the position of the name", () => {
+    expect(refusal("class C {\n  static get #constructor() {}\n}")).toMatch(
+      /^early\.js:2:14: /,
+    );
+  });
+
+  it("reports the declaration, not a use before it", () => {
+    expect(
+      refusal(
+        "class C {\n  m() { return this.#constructor; }\n  #constructor;\n}",
+      ),
+    ).toMatch(/^early\.js:3:3: .*'#constructor' is a reserved word\./);
+  });
+
+  it("is reported ahead of a second declaration", () => {
+    expect(refusal("class C { #constructor; #constructor; }")).toMatch(
+      /^early\.js:1:11: .*'#constructor' is a reserved word\./,
+    );
+  });
+});

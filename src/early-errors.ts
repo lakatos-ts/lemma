@@ -5,11 +5,12 @@
 // with no target: a `return` outside a function, a `break` or `continue`
 // with nothing to leave or repeat, and a label that is not in scope or is
 // declared twice, and for a private name, `o.#x` or `#x in o`, that no
-// enclosing class declares, or that one class body declares twice. This
-// pass walks the tsc tree once, tracking
-// what the current position may spell, where it may jump, and which
-// private names are in scope, and throws a `ParseError` at the first one
-// that is not allowed.
+// enclosing class declares, or that one class body declares twice; for a
+// `delete` whose operand is a private member, `delete o.#x`; and for a
+// class member named `#constructor`. This pass walks the tsc tree once,
+// tracking what the current position may spell, where it may jump, and
+// which private names are in scope, and throws a `ParseError` at the
+// first one that is not allowed.
 //
 // It runs over the whole tree, including what the lowering replaces with
 // `Unsupported`: a script that is a `SyntaxError` is one wherever the
@@ -164,6 +165,14 @@ function duplicatePrivateNames(
   return duplicates;
 }
 
+/** `node` with the parentheses around it taken off: `((o.#x))` is
+ * `o.#x`. */
+function unparenthesized(node: ts.Expression): ts.Expression {
+  let inner = node;
+  while (ts.isParenthesizedExpression(inner)) inner = inner.expression;
+  return inner;
+}
+
 /** How a script's author asked for module syntax to be treated. */
 export type ModuleSyntax = "refused" | "lowered";
 
@@ -176,9 +185,10 @@ function isDerived(node: ts.ClassLikeDeclaration): boolean {
 /** Throw a `ParseError` for the first construct in `sf` that stands
  * where JavaScript does not allow it: `new.target`, `super()`, `super.x`,
  * a jump with no target, a label declared twice, a private name no
- * enclosing class declares or one class body declares twice, and, when `moduleSyntax` is `refused`, an
- * `import` or `export` declaration. `fileName` names the
- * source in the error. */
+ * enclosing class declares or one class body declares twice, a `delete`
+ * of a private member, a member named `#constructor`, and, when
+ * `moduleSyntax` is `refused`, an `import` or `export` declaration.
+ * `fileName` names the source in the error. */
 export function checkEarlyErrors(
   sf: ts.SourceFile,
   fileName: string,
@@ -304,6 +314,31 @@ export function checkEarlyErrors(
         );
       }
       return;
+    }
+    // A private member cannot be deleted, however many parentheses it is
+    // in. `delete o.#x.y` deletes a public member and is no such thing.
+    if (ts.isDeleteExpression(node)) {
+      const operand = unparenthesized(node.expression);
+      if (
+        ts.isPropertyAccessExpression(operand) &&
+        ts.isPrivateIdentifier(operand.name)
+      ) {
+        refuse(
+          operand,
+          "The operand of a 'delete' operator cannot be a private identifier.",
+        );
+      }
+    }
+    // No member may be named `#constructor`, whatever kind it is. This
+    // comes ahead of the duplicates so that the first of two is the one
+    // reported.
+    if (
+      ts.isPrivateIdentifier(node) &&
+      node.text === "#constructor" &&
+      ts.isClassElement(node.parent) &&
+      node.parent.name === node
+    ) {
+      refuse(node, "'#constructor' is a reserved word.");
     }
     const duplicate = duplicates.get(node);
     if (duplicate !== undefined) refuse(node, duplicate);
