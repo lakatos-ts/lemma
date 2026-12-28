@@ -42,7 +42,7 @@ describe("the trust section", () => {
     expect(
       targets,
       "the section must link thales's results table; if it moved, repoint " +
-        "this link (and thales/CLAUDE.md's note about it)",
+        "this link (and the note about it in thales's CLAUDE.md)",
     ).toContain(RESULTS);
   });
 

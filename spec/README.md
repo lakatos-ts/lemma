@@ -24,8 +24,8 @@ the host language.
 
 ## What this directory is
 
-The home of the Lemma language, independent of either engine in this
-repository. It is scaffolding for those engines, not a standards play: a
+The home of the Lemma language, independent of either engine. It is
+scaffolding for those engines, not a standards play: a
 standalone spec repository gets extracted only when a second independent
 implementation exists or a standards venue asks for a normative reference
 — not before.
@@ -43,8 +43,9 @@ implementation exists or a standards venue asks for a normative reference
 ## Implementations
 
 The reference implementation of the grammar — file discovery, `@ensures`
-extraction, and prefix/formula parsing — lives in [`lemma/`](../) at
-the repository root, exercised against `fixtures/` in CI. Two engines
+extraction, and prefix/formula parsing — is
+[`@lakatos/lemma`](https://github.com/lakatos-ts/lemma), the package this
+directory belongs to, exercised against `fixtures/` in CI. Two engines
 build on it, one from each side of the proofs-and-refutations dialectic:
 
 - [`pabst`](https://github.com/lakatos-ts/pabst) (TypeScript) — the **refutation
@@ -71,10 +72,10 @@ function.
 
 Early. The grammar is real and shipped (extracted from pabst, where it was
 developed); the semantics document is a skeleton being filled in; the
-fixture corpus is a verified seed, run in CI against the shared parser in
-`lemma/`. Planned next: golden parse trees for the fixtures once the AST
-is canonicalized. (The parser is a module of this repository's root
-package; there is no separate reference-parser package.)
+fixture corpus is a verified seed, run in CI against the parser both
+engines share. Planned next: golden parse trees for the fixtures once the
+AST is canonicalized. (The parser is a module of `@lakatos/lemma` itself;
+there is no separate reference-parser package.)
 
 ## License
 
