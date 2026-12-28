@@ -466,6 +466,46 @@ describe("parseScript", () => {
     validate(program);
   });
 
+  // tsc parses `static constructor() {}` as a constructor that has a
+  // modifier. JavaScript has it as a static method of that name, beside
+  // whatever constructor the class has.
+  it("emits a static member named `constructor` as a static method", () => {
+    const program = parseScript(
+      '"use strict";\nclass A {\n  constructor() {}\n' +
+        "  static constructor(v) {}\n}\n" +
+        'class B {\n  static async "constructor"() {}\n}\n',
+      "s.js",
+    );
+    expect(program.body[1]).toMatchObject({
+      body: {
+        body: [
+          { type: "MethodDefinition", kind: "constructor", static: false },
+          {
+            type: "MethodDefinition",
+            key: { type: "Identifier", name: "constructor" },
+            value: { params: [{ type: "Identifier", name: "v" }] },
+            kind: "method",
+            static: true,
+          },
+        ],
+      },
+    });
+    expect(program.body[2]).toMatchObject({
+      body: {
+        body: [
+          {
+            type: "MethodDefinition",
+            key: { type: "Identifier", name: "constructor" },
+            value: { async: true },
+            kind: "method",
+            static: true,
+          },
+        ],
+      },
+    });
+    validate(program);
+  });
+
   it("gives a field without an initializer a null value", () => {
     const program = parseScript('"use strict";\nclass A {\n  x;\n}\n', "f.js");
     expect(program.body[1]).toMatchObject({

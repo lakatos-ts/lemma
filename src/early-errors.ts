@@ -143,12 +143,10 @@ function duplicatePrivateNames(
       : ts.isSetAccessorDeclaration(member)
         ? "set"
         : "other";
-    const isStatic =
-      (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
     const first = seen.get(name.text);
     if (first === undefined) {
-      seen.set(name.text, { kind, isStatic });
-    } else if (first.isStatic !== isStatic) {
+      seen.set(name.text, { kind, isStatic: isStatic(member) });
+    } else if (first.isStatic !== isStatic(member)) {
       duplicates.set(
         name,
         `Duplicate identifier '${name.text}'. Static and instance elements cannot share the same private name.`,
@@ -180,6 +178,18 @@ function isDerived(node: ts.ClassLikeDeclaration): boolean {
   return (node.heritageClauses ?? []).some(
     (clause) => clause.token === ts.SyntaxKind.ExtendsKeyword,
   );
+}
+
+function isStatic(member: ts.ClassElement): boolean {
+  return (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
+}
+
+/** Whether `node` is its class's constructor. tsc parses
+ * `static constructor() {}` as a constructor that has a modifier, and
+ * JavaScript has it as a static method of that name, which is no
+ * constructor. */
+function isConstructor(node: ts.Node): node is ts.ConstructorDeclaration {
+  return ts.isConstructorDeclaration(node) && !isStatic(node);
 }
 
 /** Throw a `ParseError` for the first construct in `sf` that stands
@@ -374,7 +384,7 @@ export function checkEarlyErrors(
       ts.isPropertyDeclaration(node)
     ) {
       const inner =
-        ts.isConstructorDeclaration(node) && isDerived(node.parent)
+        isConstructor(node) && isDerived(node.parent)
           ? DERIVED_CONSTRUCTOR
           : METHOD;
       // A computed key is evaluated where the class or the object literal

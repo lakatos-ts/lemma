@@ -129,6 +129,14 @@ describe("early errors: `super()`", () => {
       "class C { constructor() { super(); } }",
     ],
     ["a method of a derived class", "class C extends B { m() { super(); } }"],
+    [
+      "a static method named `constructor`",
+      "class C extends B { static constructor() { super(); } }",
+    ],
+    [
+      "a static method named by the string `constructor`",
+      'class C extends B { static "constructor"() { super(); } }',
+    ],
     ["a field initializer", "class C extends B { x = super(); }"],
     ["a static block", "class C extends B { static { super(); } }"],
     ["an object-literal method", "({ m() { super(); } });"],
