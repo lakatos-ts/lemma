@@ -548,3 +548,83 @@ describe("early errors: a private name", () => {
     expect(refusal("a?.[o.#x];")).toMatch(PRIVATE_NAME);
   });
 });
+
+const DUPLICATE_PRIVATE = /Duplicate identifier '#x'\./;
+const STATIC_AND_INSTANCE =
+  /Duplicate identifier '#x'\. Static and instance elements cannot share the same private name\./;
+
+describe("early errors: a private name declared twice", () => {
+  it.each([
+    ["two fields", "class C { #x; #x; }"],
+    ["a field and a method", "class C { #x; #x() {} }"],
+    ["a method and a field", "class C { #x() {} #x; }"],
+    ["two methods", "class C { #x() {} #x() {} }"],
+    ["two getters", "class C { get #x() {} get #x() {} }"],
+    ["two setters", "class C { set #x(v) {} set #x(v) {} }"],
+    ["a field and a getter", "class C { #x; get #x() {} }"],
+    ["a setter and a method", "class C { set #x(v) {} #x() {} }"],
+    [
+      "a getter, a setter, and a field",
+      "class C { get #x() {} set #x(v) {} #x; }",
+    ],
+    [
+      "a getter, a setter, and a getter",
+      "class C { get #x() {} set #x(v) {} get #x() {} }",
+    ],
+    ["two static fields", "class C { static #x; static #x; }"],
+    ["a class expression", "(class { #x; #x; });"],
+  ])("refuses %s", (_what, source) => {
+    expect(refusal(source)).toMatch(DUPLICATE_PRIVATE);
+    expect(refusal(source)).not.toMatch(STATIC_AND_INSTANCE);
+  });
+
+  it.each([
+    ["a field and a static field", "class C { #x; static #x; }"],
+    ["a static method and a method", "class C { static #x() {} #x() {} }"],
+    [
+      "a static getter and an instance setter",
+      "class C { static get #x() {} set #x(v) {} }",
+    ],
+    [
+      "a getter and a static setter",
+      "class C { get #x() {} static set #x(v) {} }",
+    ],
+  ])("refuses %s", (_what, source) => {
+    expect(refusal(source)).toMatch(STATIC_AND_INSTANCE);
+  });
+
+  it.each([
+    ["a getter and a setter", "class C { get #x() {} set #x(v) {} }"],
+    ["a setter and a getter", "class C { set #x(v) {} get #x() {} }"],
+    [
+      "a static getter and a static setter",
+      "class C { static get #x() {} static set #x(v) {} }",
+    ],
+    [
+      "a pair with another member between",
+      "class C { get #x() {} #y; set #x(v) {} }",
+    ],
+    ["two names", "class C { #x; #y; }"],
+    [
+      "an inner class redeclaring an outer name",
+      "class C { #x; m() { class D { #x; } } }",
+    ],
+    ["two classes declaring one name", "class C { #x; }\nclass D { #x; }"],
+    ["a public member of the same spelling", "class C { #x; x; x; }"],
+  ])("allows %s", (_what, source) => {
+    expect(refusal(source)).toBeNull();
+  });
+
+  it("names the position of the second declaration", () => {
+    expect(refusal("class C {\n  #x;\n  static #x;\n}")).toMatch(
+      /^early\.js:3:10: /,
+    );
+  });
+
+  it("reports the first offender in source order", () => {
+    expect(refusal("class C { m() { super(); } #x; #x; }")).toMatch(SUPER_CALL);
+    expect(refusal("class C { #x; #x; m() { super(); } }")).toMatch(
+      DUPLICATE_PRIVATE,
+    );
+  });
+});

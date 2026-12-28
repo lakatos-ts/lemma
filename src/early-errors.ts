@@ -5,7 +5,8 @@
 // with no target: a `return` outside a function, a `break` or `continue`
 // with nothing to leave or repeat, and a label that is not in scope or is
 // declared twice, and for a private name, `o.#x` or `#x in o`, that no
-// enclosing class declares. This pass walks the tsc tree once, tracking
+// enclosing class declares, or that one class body declares twice. This
+// pass walks the tsc tree once, tracking
 // what the current position may spell, where it may jump, and which
 // private names are in scope, and throws a `ParseError` at the first one
 // that is not allowed.
@@ -119,6 +120,50 @@ function privateNamesIn(
   return names;
 }
 
+/** The members of `node` that declare a private name the body has
+ * already declared, each with why it may not. One name may be declared
+ * twice only as a getter and a setter that are both static or both not;
+ * every other second declaration, and any third, is a duplicate. */
+function duplicatePrivateNames(
+  node: ts.ClassLikeDeclaration,
+): Map<ts.Node, string> {
+  /** What has declared each name so far: `pair` once a getter and a
+   * setter both have. */
+  const seen = new Map<
+    string,
+    { kind: "get" | "set" | "other" | "pair"; isStatic: boolean }
+  >();
+  const duplicates = new Map<ts.Node, string>();
+  for (const member of node.members) {
+    const name = member.name;
+    if (name === undefined || !ts.isPrivateIdentifier(name)) continue;
+    const kind = ts.isGetAccessorDeclaration(member)
+      ? "get"
+      : ts.isSetAccessorDeclaration(member)
+        ? "set"
+        : "other";
+    const isStatic =
+      (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
+    const first = seen.get(name.text);
+    if (first === undefined) {
+      seen.set(name.text, { kind, isStatic });
+    } else if (first.isStatic !== isStatic) {
+      duplicates.set(
+        name,
+        `Duplicate identifier '${name.text}'. Static and instance elements cannot share the same private name.`,
+      );
+    } else if (
+      (first.kind === "get" && kind === "set") ||
+      (first.kind === "set" && kind === "get")
+    ) {
+      first.kind = "pair";
+    } else {
+      duplicates.set(name, `Duplicate identifier '${name.text}'.`);
+    }
+  }
+  return duplicates;
+}
+
 /** How a script's author asked for module syntax to be treated. */
 export type ModuleSyntax = "refused" | "lowered";
 
@@ -131,7 +176,7 @@ function isDerived(node: ts.ClassLikeDeclaration): boolean {
 /** Throw a `ParseError` for the first construct in `sf` that stands
  * where JavaScript does not allow it: `new.target`, `super()`, `super.x`,
  * a jump with no target, a label declared twice, a private name no
- * enclosing class declares, and, when `moduleSyntax` is `refused`, an
+ * enclosing class declares or one class body declares twice, and, when `moduleSyntax` is `refused`, an
  * `import` or `export` declaration. `fileName` names the
  * source in the error. */
 export function checkEarlyErrors(
@@ -142,6 +187,12 @@ export function checkEarlyErrors(
   const refuse = (node: ts.Node, message: string): never => {
     throw parseErrorAt(sf, fileName, node.getStart(sf), message);
   };
+
+  /** The second declarations of a private name in the class bodies
+   * entered so far. Each is refused when the walk reaches it, and not
+   * when its class is entered, so that the first offender in source
+   * order is the one reported. */
+  const duplicates = new Map<ts.Node, string>();
 
   /** The jump rules at `node`, and where its children may jump. */
   const jump = (node: ts.Node, jumps: Jumps): Jumps => {
@@ -254,6 +305,8 @@ export function checkEarlyErrors(
       }
       return;
     }
+    const duplicate = duplicates.get(node);
+    if (duplicate !== undefined) refuse(node, duplicate);
     // A member's own name is a declaration; these two parents are the
     // uses. The parser refuses the third, `o?.#x`, itself.
     if (
@@ -302,6 +355,9 @@ export function checkEarlyErrors(
     // body and sees them all.
     if (ts.isClassLike(node)) {
       const inner = privateNamesIn(node, names);
+      for (const [name, message] of duplicatePrivateNames(node)) {
+        duplicates.set(name, message);
+      }
       ts.forEachChild(node, (child) =>
         check(
           child,
