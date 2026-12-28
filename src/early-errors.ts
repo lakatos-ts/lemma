@@ -4,9 +4,11 @@
 // its checker, which the bridge does not run. The same goes for a jump
 // with no target: a `return` outside a function, a `break` or `continue`
 // with nothing to leave or repeat, and a label that is not in scope or is
-// declared twice. This pass walks the tsc tree once, tracking what the
-// current position may spell and where it may jump, and throws a
-// `ParseError` at the first one that is not allowed.
+// declared twice, and for a private name, `o.#x` or `#x in o`, that no
+// enclosing class declares. This pass walks the tsc tree once, tracking
+// what the current position may spell, where it may jump, and which
+// private names are in scope, and throws a `ParseError` at the first one
+// that is not allowed.
 //
 // It runs over the whole tree, including what the lowering replaces with
 // `Unsupported`: a script that is a `SyntaxError` is one wherever the
@@ -95,6 +97,28 @@ function labeled(node: ts.LabeledStatement): ts.Statement {
   return statement;
 }
 
+/** No class encloses global code, so it has no private names. A class
+ * body adds the ones its members declare and nothing takes any away: a
+ * function inside a class may spell the class's names, and so may a class
+ * inside it. */
+const NO_PRIVATE_NAMES: ReadonlySet<string> = new Set();
+
+/** The private names in scope in the body of `node`: those in scope
+ * around it and the ones its members declare, wherever in the body the
+ * member is. */
+function privateNamesIn(
+  node: ts.ClassLikeDeclaration,
+  outer: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const names = new Set(outer);
+  for (const member of node.members) {
+    if (member.name !== undefined && ts.isPrivateIdentifier(member.name)) {
+      names.add(member.name.text);
+    }
+  }
+  return names;
+}
+
 /** How a script's author asked for module syntax to be treated. */
 export type ModuleSyntax = "refused" | "lowered";
 
@@ -106,8 +130,9 @@ function isDerived(node: ts.ClassLikeDeclaration): boolean {
 
 /** Throw a `ParseError` for the first construct in `sf` that stands
  * where JavaScript does not allow it: `new.target`, `super()`, `super.x`,
- * a jump with no target, a label declared twice, and, when `moduleSyntax`
- * is `refused`, an `import` or `export` declaration. `fileName` names the
+ * a jump with no target, a label declared twice, a private name no
+ * enclosing class declares, and, when `moduleSyntax` is `refused`, an
+ * `import` or `export` declaration. `fileName` names the
  * source in the error. */
 export function checkEarlyErrors(
   sf: ts.SourceFile,
@@ -179,7 +204,12 @@ export function checkEarlyErrors(
     return jumps;
   };
 
-  const check = (node: ts.Node, allowed: Allowed, outer: Jumps): void => {
+  const check = (
+    node: ts.Node,
+    allowed: Allowed,
+    outer: Jumps,
+    names: ReadonlySet<string>,
+  ): void => {
     if (moduleSyntax === "refused") {
       if (ts.isImportDeclaration(node)) {
         refuse(node, "An 'import' declaration can only be used in a module.");
@@ -224,15 +254,28 @@ export function checkEarlyErrors(
       }
       return;
     }
+    // A member's own name is a declaration; these two parents are the
+    // uses. The parser refuses the third, `o?.#x`, itself.
+    if (
+      ts.isPrivateIdentifier(node) &&
+      (ts.isPropertyAccessExpression(node.parent) ||
+        ts.isBinaryExpression(node.parent)) &&
+      !names.has(node.text)
+    ) {
+      refuse(
+        node,
+        `Private name '${node.text}' is not declared in an enclosing class.`,
+      );
+    }
 
     // An arrow function has none of the three of its own, so it is not
     // here: it falls through with what its surroundings allow.
     if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) {
-      ts.forEachChild(node, (child) => check(child, FUNCTION, jumps));
+      ts.forEachChild(node, (child) => check(child, FUNCTION, jumps, names));
       return;
     }
     if (ts.isClassStaticBlockDeclaration(node)) {
-      ts.forEachChild(node, (child) => check(child, METHOD, jumps));
+      ts.forEachChild(node, (child) => check(child, METHOD, jumps, names));
       return;
     }
     if (
@@ -249,14 +292,29 @@ export function checkEarlyErrors(
       // A computed key is evaluated where the class or the object literal
       // is, so it takes the surroundings' allowance and not the member's.
       ts.forEachChild(node, (child) =>
-        check(child, child === node.name ? allowed : inner, jumps),
+        check(child, child === node.name ? allowed : inner, jumps, names),
       );
       return;
     }
-    // Everything else, a class and its `extends` expression included, is
-    // part of whatever encloses it.
-    ts.forEachChild(node, (child) => check(child, allowed, jumps));
+    // A class is part of whatever encloses it, its `extends` expression
+    // included, which is evaluated outside the body and so sees none of
+    // the private names the body declares. A computed key is inside the
+    // body and sees them all.
+    if (ts.isClassLike(node)) {
+      const inner = privateNamesIn(node, names);
+      ts.forEachChild(node, (child) =>
+        check(
+          child,
+          allowed,
+          jumps,
+          ts.isHeritageClause(child) ? names : inner,
+        ),
+      );
+      return;
+    }
+    // Everything else is part of whatever encloses it.
+    ts.forEachChild(node, (child) => check(child, allowed, jumps, names));
   };
 
-  check(sf, SCRIPT, NO_JUMPS);
+  check(sf, SCRIPT, NO_JUMPS, NO_PRIVATE_NAMES);
 }
