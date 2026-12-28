@@ -11,9 +11,10 @@
 // evaluator at all. A syntax error is what tsc's parser reports, and the
 // early errors it leaves to its checker that `early-errors.ts` finds.
 
-import * as ts from "./ts.js";
+import ts from "typescript";
 import { checkEarlyErrors, type ModuleSyntax } from "./early-errors.js";
 import { ParseError, parseErrorAt } from "./parse-error.js";
+import { kindName } from "./readings.js";
 
 export { ParseError };
 
@@ -494,7 +495,7 @@ export interface Program {
 }
 
 function unsupported(node: ts.Node): Unsupported {
-  return { type: "Unsupported", kind: ts.kindName(node.kind) };
+  return { type: "Unsupported", kind: kindName(node.kind) };
 }
 
 /** The operator spelling ESTree uses, which is the source token. Every
@@ -541,7 +542,7 @@ function updateOperator(kind: ts.SyntaxKind): "++" | "--" | undefined {
 
 /** A call's arguments, a spread in place. */
 function callArguments(
-  args: readonly ts.Expression[],
+  args: ts.NodeArray<ts.Expression>,
   sf: ts.SourceFile,
 ): (Expression | SpreadElement)[] {
   return args.map((a): Expression | SpreadElement =>
@@ -558,8 +559,7 @@ function bindingName(name: ts.BindingName, sf: ts.SourceFile): Pattern {
   if (ts.isIdentifier(name)) return { type: "Identifier", name: name.text };
   if (ts.isArrayBindingPattern(name)) {
     const elements = name.elements.map((e): Pattern | RestElement | null =>
-      // A hole is a nameless element on 7, where 6 had an OmittedExpression.
-      e.name ? bindingElement(e, sf) : null,
+      ts.isOmittedExpression(e) ? null : bindingElement(e, sf),
     );
     return { type: "ArrayPattern", elements };
   }
@@ -580,10 +580,10 @@ function bindingName(name: ts.BindingName, sf: ts.SourceFile): Pattern {
         method: false,
       };
     }
-    const shorthandKey: Expression = ts.isIdentifier(e.name!)
+    const shorthandKey: Expression = ts.isIdentifier(e.name)
       ? { type: "Identifier", name: e.name.text }
       : /* v8 ignore next -- a shorthand element's name is an identifier */
-        unsupported(e.name!);
+        unsupported(e.name);
     return {
       type: "Property",
       key: key ? key.key : shorthandKey,
@@ -604,9 +604,7 @@ function bindingElement(
   e: ts.BindingElement,
   sf: ts.SourceFile,
 ): Pattern | RestElement {
-  // Only an array pattern's hole has no name, and `bindingName` keeps
-  // those from here.
-  const inner = bindingName(e.name!, sf);
+  const inner = bindingName(e.name, sf);
   if (e.dotDotDotToken) return { type: "RestElement", argument: inner };
   if (e.initializer)
     return {
@@ -649,7 +647,7 @@ function assignmentTarget(
         if (ts.isShorthandPropertyAssignment(m)) {
           const name: Identifier = {
             type: "Identifier",
-            name: (m.name as ts.Identifier).text,
+            name: m.name.text,
           };
           const value: Pattern = m.objectAssignmentInitializer
             ? {
@@ -769,8 +767,8 @@ function methodValue(
   sf: ts.SourceFile,
 ): FunctionExpression | Unsupported {
   if (m.type) return unsupported(m.type);
-  const postfixToken = (m as ts.MethodDeclaration).postfixToken;
-  if (postfixToken) return unsupported(postfixToken);
+  const questionToken = (m as ts.MethodDeclaration).questionToken;
+  if (questionToken) return unsupported(questionToken);
   const typeParameter = (m as ts.MethodDeclaration).typeParameters?.[0];
   if (typeParameter) return unsupported(typeParameter);
   if (!m.body) return unsupported(m);
@@ -814,10 +812,7 @@ function objectMember(
     if (member.objectAssignmentInitializer) {
       return unsupported(member.equalsToken!);
     }
-    const name: Identifier = {
-      type: "Identifier",
-      name: (member.name as ts.Identifier).text,
-    };
+    const name: Identifier = { type: "Identifier", name: member.name.text };
     return {
       type: "Property",
       key: name,
@@ -900,7 +895,7 @@ function functionParts(
     // A parameter property — `constructor(public x) {}` — declares and
     // assigns a field, which is not something the parameter's name says,
     // so the modifier itself is what leaves the slice.
-    const modifier = (p.getModifiers() ?? [])[0];
+    const modifier = (ts.getModifiers(p) ?? [])[0];
     if (modifier) return unsupported(modifier);
     const inner = bindingName(p.name, sf);
     if (p.dotDotDotToken) return { type: "RestElement", argument: inner };
@@ -949,8 +944,12 @@ function memberKey(
  * `.js` file — `private`, `readonly`, `abstract`, `declare`, `accessor`
  * — is TypeScript, and refuses the member where it stands. */
 function offendingModifier(node: ts.Node): ts.Node | undefined {
-  const modifiers = node.getModifiers() ?? [];
-  const decorators = ts.getDecorators(node);
+  const modifiers = ts.canHaveModifiers(node)
+    ? (ts.getModifiers(node) ?? [])
+    : [];
+  const decorators = ts.canHaveDecorators(node)
+    ? (ts.getDecorators(node) ?? [])
+    : [];
   if (decorators.length > 0) return decorators[0];
   return modifiers.find(
     (m) =>
@@ -1019,7 +1018,8 @@ function classMember(
   }
   if (ts.isPropertyDeclaration(m)) {
     if (m.type) return unsupported(m.type);
-    if (m.postfixToken) return unsupported(m.postfixToken);
+    if (m.questionToken) return unsupported(m.questionToken);
+    if (m.exclamationToken) return unsupported(m.exclamationToken);
     const key = memberKey(m.name, sf);
     if (!key) return unsupported(m.name);
     return {
@@ -1064,8 +1064,6 @@ function classNode(
     const base = clause.types[0];
     /* v8 ignore next -- an `extends` clause without a type does not parse */
     if (!base) return unsupported(clause);
-    /* v8 ignore next -- a class's `extends` holds an expression */
-    if (!ts.isExpressionWithTypeArguments(base)) return unsupported(base);
     superClass = expression(base.expression, sf);
   }
   return {
@@ -1091,41 +1089,30 @@ function memberObject(
     : expression(node, sf);
 }
 
+/** `ts.TokenFlags.ContainsInvalidEscape`, which the public typings do not
+ * export. tsc sets it on a template piece whose raw text holds an escape
+ * the cooked grammar refuses, and then puts the raw text in `text` where
+ * the cooked value would be — so the flag is the only way to tell the
+ * two apart. Only a *tagged* template can carry one: elsewhere the escape
+ * is a parse diagnostic, which `parseScript` reports as a `ParseError`. */
+const CONTAINS_INVALID_ESCAPE = 2048;
+
 /** One piece of a template's text. TRV normalizes `<CR><LF>` and a lone
- * `<CR>` to `<LF>`; tsc's `rawText` does not, so the bridge does.
- *
- * tsc sets `ContainsInvalidEscape` on a piece whose raw text holds an
- * escape the cooked grammar refuses, and then puts the raw text in `text`
- * where the cooked value would be, so the flag is the only way to tell
- * the two apart. Only a *tagged* template can carry one: elsewhere the
- * escape is a syntax error, which `parseScript` reports as a
- * `ParseError`.
- *
- * A head, middle or tail arrives with its raw text and its flags. A
- * substitution-free template arrives with neither, whatever the typings
- * say, so both are read off its source: the raw text is what stands
- * between the backticks, and scanning it again gives the flags. */
+ * `<CR>` to `<LF>`; tsc's `rawText` does not, so the bridge does. */
 function templateElement(
-  piece: ts.TemplateLiteralLikeNode | ts.NoSubstitutionTemplateLiteral,
+  piece: ts.TemplateLiteralLikeNode,
   tail: boolean,
-  sf: ts.SourceFile,
 ): TemplateElement {
-  let raw: string;
-  let flags: ts.TokenFlags;
-  if (ts.isNoSubstitutionTemplateLiteral(piece)) {
-    const source = piece.getText(sf);
-    const scanner = ts.createScanner(/*skipTrivia*/ false, undefined, source);
-    scanner.scan();
-    raw = source.slice(1, -1);
-    flags = scanner.getTokenFlags();
-  } else {
-    raw = piece.rawText;
-    flags = piece.templateFlags;
-  }
+  // tsc sets `templateFlags` on every piece it scans — `TokenFlags.None`
+  // where there is nothing to say — but does not declare it in the public
+  // typings.
+  const flags = (piece as unknown as { templateFlags: number }).templateFlags;
+  /* v8 ignore next -- every piece the parser produces has its raw text */
+  const raw = piece.rawText ?? piece.text;
   return {
     type: "TemplateElement",
     value: {
-      cooked: flags & ts.TokenFlags.ContainsInvalidEscape ? null : piece.text,
+      cooked: flags & CONTAINS_INVALID_ESCAPE ? null : piece.text,
       raw: raw.replace(/\r\n?/g, "\n"),
     },
     tail,
@@ -1143,11 +1130,11 @@ function templateLiteral(
   if (ts.isNoSubstitutionTemplateLiteral(node)) {
     return {
       type: "TemplateLiteral",
-      quasis: [templateElement(node, true, sf)],
+      quasis: [templateElement(node, true)],
       expressions: [],
     };
   }
-  const quasis: TemplateElement[] = [templateElement(node.head, false, sf)];
+  const quasis: TemplateElement[] = [templateElement(node.head, false)];
   const expressions: Expression[] = [];
   for (const span of node.templateSpans) {
     expressions.push(expression(span.expression, sf));
@@ -1155,7 +1142,6 @@ function templateLiteral(
       templateElement(
         span.literal,
         span.literal.kind === ts.SyntaxKind.TemplateTail,
-        sf,
       ),
     );
   }
@@ -1293,7 +1279,10 @@ function expression(node: ts.Expression, sf: ts.SourceFile): Expression {
       type: "NewExpression",
       callee: expression(node.expression, sf),
       // `new F` with no argument list is an empty one in ESTree.
-      arguments: callArguments(node.arguments ?? [], sf),
+      arguments: callArguments(
+        node.arguments ?? ts.factory.createNodeArray(),
+        sf,
+      ),
     };
   }
   if (ts.isArrayLiteralExpression(node)) {
@@ -1681,11 +1670,21 @@ export function parseScript(
   fileName: string,
   options: { moduleSyntax?: ModuleSyntax } = {},
 ): Program {
-  const sf = ts.createSourceFile(fileName, source, ts.ScriptKind.JS);
-  if (ts.hasSyntaxError(sf)) {
-    const first = ts.syntaxErrors(source, ts.ScriptKind.JS)[0]!;
-    const message = ts.flattenDiagnosticMessage(first, " ");
-    throw parseErrorAt(sf, fileName, first.pos, message);
+  const sf = ts.createSourceFile(
+    fileName,
+    source,
+    ts.ScriptTarget.ES2023,
+    true,
+    ts.ScriptKind.JS,
+  );
+  const diags = (
+    sf as unknown as { parseDiagnostics: readonly ts.Diagnostic[] }
+  ).parseDiagnostics;
+  const first = diags[0];
+  if (first) {
+    const message = ts.flattenDiagnosticMessageText(first.messageText, " ");
+    /* v8 ignore next -- a parse diagnostic always has a position */
+    throw parseErrorAt(sf, fileName, first.start ?? 0, message);
   }
   checkEarlyErrors(sf, fileName, options.moduleSyntax);
 

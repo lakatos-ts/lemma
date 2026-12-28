@@ -242,9 +242,7 @@ describe("lemma check: files the check did not read", () => {
     validate(d);
   });
 
-  // The gate kept an incremental cache there on TypeScript 6. On 7 it
-  // keeps none, and the flag stays so that a caller passing it still runs.
-  it("accepts --tsbuildinfo and writes nothing there", () => {
+  it("writes the gate's cache where --tsbuildinfo says", () => {
     const r = invoke(
       "check",
       "--tsbuildinfo",
@@ -252,7 +250,7 @@ describe("lemma check: files the check did not read", () => {
       "src/a.ts",
     );
     expect(r.status).toBe(0);
-    expect(existsSync(path.join(dir, "cache/tc.tsbuildinfo"))).toBe(false);
+    expect(existsSync(path.join(dir, "cache/tc.tsbuildinfo"))).toBe(true);
   });
 });
 

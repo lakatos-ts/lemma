@@ -46,56 +46,6 @@ describe("stripTypes", () => {
     );
   });
 
-  // An object literal at the start of a statement would be a block.
-  it("parenthesizes an export assignment that opens with a brace", () => {
-    expect(stripTypes("export default { a: 1 };", "t.ts")).toBe(
-      '"use strict";\n({ a: 1 });\n',
-    );
-    expect(stripTypes("export default { a: 1 }.a + 1;", "t.ts")).toBe(
-      '"use strict";\n({ a: 1 }.a + 1);\n',
-    );
-    expect(stripTypes("export default (x: number) => x;", "t.ts")).toBe(
-      '"use strict";\n(x) => x;\n',
-    );
-  });
-
-  // The module syntax is cut out of tsc's text, so what happens to the
-  // comments around it is this module's doing. These are what tsc 6
-  // printed when a transformer removed the same nodes.
-  describe("comments around what is removed", () => {
-    it("drops a dropped statement's comments and its line", () => {
-      expect(
-        stripTypes(
-          "const a = 1; // kept\n// list\nexport { a }; // trailing\n\n// next\nconst b = 2;\n",
-          "t.ts",
-        ),
-      ).toBe('"use strict";\nconst a = 1; // kept\n// next\nconst b = 2;\n');
-      expect(stripTypes("// head\nexport { a };\nconst a = 1;\n", "t.ts")).toBe(
-        '"use strict";\nconst a = 1;\n',
-      );
-    });
-
-    it("drops an export assignment's comments and keeps its neighbors'", () => {
-      expect(
-        stripTypes(
-          "const a = 1; // t1\n// the default\nexport default a + 1; // t2\nconst z = 2;\n",
-          "t.ts",
-        ),
-      ).toBe('"use strict";\nconst a = 1; // t1\na + 1;\nconst z = 2;\n');
-    });
-
-    it("keeps a declaration's comments and drops one after `export`", () => {
-      expect(
-        stripTypes(
-          "/** doc */\nexport function f() {}\n/* c */ export const k = 1;\nexport /* mid */ class C {}\n",
-          "t.ts",
-        ),
-      ).toBe(
-        '"use strict";\n/** doc */\nfunction f() { }\n/* c */ const k = 1;\nclass C {\n}\n',
-      );
-    });
-  });
-
   it("erases a type-only declaration", () => {
     expect(stripTypes("export type T = number;\nconst x: T = 1;", "t.ts")).toBe(
       '"use strict";\nconst x = 1;\n',

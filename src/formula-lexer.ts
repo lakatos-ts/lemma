@@ -1,4 +1,4 @@
-import * as ts from "./ts.js";
+import ts from "typescript";
 import { LemmaError } from "./errors.js";
 
 export type FTokenKind =
@@ -50,14 +50,14 @@ export interface ScannedToken {
  * otherwise leave template mode and corrupt the middle/tail text).
  */
 export function* scanTokens(text: string, start = 0): Generator<ScannedToken> {
-  const scanner = ts.createScanner(/*skipTrivia*/ true);
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, /*skipTrivia*/ true);
   scanner.setText(text, start);
   let kind: ts.SyntaxKind;
   let prev: ts.SyntaxKind | null = null;
   let prevText = "";
   // Open-brace count within each active template substitution, innermost last.
   const templateBraces: number[] = [];
-  while ((kind = scanner.scan()) !== ts.SyntaxKind.EndOfFile) {
+  while ((kind = scanner.scan()) !== ts.SyntaxKind.EndOfFileToken) {
     if (
       kind === ts.SyntaxKind.SlashToken ||
       kind === ts.SyntaxKind.SlashEqualsToken
@@ -94,7 +94,7 @@ export function* scanTokens(text: string, start = 0): Generator<ScannedToken> {
       kind,
       text: tokenText,
       start: scanner.getTokenStart(),
-      end: scanner.getTokenEnd(),
+      end: scanner.getTextPos(),
     };
     prev = kind;
     prevText = tokenText;

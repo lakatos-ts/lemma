@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { releaseChecked, typecheckProject } from "../src/typecheck.js";
+import { typecheckProject } from "../src/typecheck.js";
 import { LemmaError } from "../src/errors.js";
 import { useTempProject } from "./helpers/temp-project.js";
 
@@ -64,29 +64,6 @@ describe("typecheckProject: clean project", () => {
     expect(
       r.checked!.program.getSourceFile(path.join(process.cwd(), "src", "a.ts")),
     ).toBeDefined();
-  });
-
-  // The program lives in the compiler process, not in this one, so
-  // letting go of it is a call and not the garbage collector's doing.
-  it("releases that program when asked, once or twice", () => {
-    const r = typecheckProject(process.cwd());
-    if (r.kind !== "clean") throw new Error(r.kind);
-    const { snapshot } = r.checked!;
-    expect(snapshot.isDisposed()).toBe(false);
-    releaseChecked(r);
-    expect(snapshot.isDisposed()).toBe(true);
-    releaseChecked(r);
-    expect(snapshot.isDisposed()).toBe(true);
-  });
-
-  it("releases nothing where there is no program", () => {
-    expect(() => releaseChecked({ kind: "missing" })).not.toThrow();
-    expect(() =>
-      releaseChecked({ kind: "clean", programFiles: [] }),
-    ).not.toThrow();
-    expect(() =>
-      releaseChecked({ kind: "failed", diagnostics: [] }),
-    ).not.toThrow();
   });
 });
 
@@ -199,17 +176,14 @@ describe("typecheckProject: malformed tsconfig", () => {
   });
 });
 
-describe("typecheckProject: a build-info path", () => {
+describe("typecheckProject: incremental build info", () => {
   useTempProject("lemma-tc-incr-", {
     "tsconfig.json": JSON.stringify({ include: ["src"] }),
     "src/a.ts": "export function id(x: number): number {\n  return x;\n}\n",
   });
 
   it(
-    // TypeScript 7's API keeps no build info on disk. The path is still
-    // taken, so a caller that passes one keeps working, and every check
-    // is a fresh one.
-    "writes nothing there and stays correct across edits",
+    "persists the build info and stays correct across edits",
     // Three full program constructions, each parsing the default lib
     // declarations: the default budget does not fit them on an instrumented
     // CI runner, where every pass costs several times what it does locally.
@@ -219,7 +193,8 @@ describe("typecheckProject: a build-info path", () => {
       expect(typecheckProject(process.cwd(), info)).toMatchObject({
         kind: "clean",
       });
-      expect(fs.existsSync(info)).toBe(false);
+      expect(fs.existsSync(info)).toBe(true);
+      // A cached verdict must not survive the edit that invalidates it.
       fs.writeFileSync("src/a.ts", 'export const a: number = "no";\n');
       const second = typecheckProject(process.cwd(), info);
       expect(second.kind).toBe("failed");

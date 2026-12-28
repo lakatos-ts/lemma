@@ -21,6 +21,14 @@ updates:
           - "patch"
     # Other major bumps are deliberately left out of the groups, so
     # Dependabot opens a separate PR for each one for individual review.
+    #
+    # Except TypeScript's: lemma stays on 6.x until 7 parses a JavaScript
+    # file the way the bridge needs (lakatos-ts/lemma#6). Remove this
+    # rule when that issue says it does.
+    ignore:
+      - dependency-name: "typescript"
+        update-types:
+          - "version-update:semver-major"
 
   - package-ecosystem: "github-actions"
     directory: "/"

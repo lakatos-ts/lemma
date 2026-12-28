@@ -18,7 +18,7 @@
 // TypeScript module with its types stripped (`strip-types.ts`), whose
 // `import`s are left for the lowering to name.
 
-import * as ts from "./ts.js";
+import ts from "typescript";
 import { parseErrorAt } from "./parse-error.js";
 
 /** What the current position may spell. */
@@ -243,15 +243,13 @@ export function checkEarlyErrors(
       ts.isPropertyDeclaration(node)
     ) {
       const inner =
-        ts.isConstructorDeclaration(node) &&
-        isDerived(node.parent as ts.ClassLikeDeclaration)
+        ts.isConstructorDeclaration(node) && isDerived(node.parent)
           ? DERIVED_CONSTRUCTOR
           : METHOD;
-      const name = ts.getNameOfDeclaration(node);
       // A computed key is evaluated where the class or the object literal
       // is, so it takes the surroundings' allowance and not the member's.
       ts.forEachChild(node, (child) =>
-        check(child, child === name ? allowed : inner, jumps),
+        check(child, child === node.name ? allowed : inner, jumps),
       );
       return;
     }

@@ -1,4 +1,4 @@
-import * as ts from "./ts.js";
+import ts from "typescript";
 import { isPrimitive } from "./domains.js";
 import { LemmaError } from "./errors.js";
 import type { Binder, Primitive, Range, StringPattern } from "./binder.js";

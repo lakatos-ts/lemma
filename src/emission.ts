@@ -1,5 +1,5 @@
 import * as path from "node:path";
-import * as ts from "./ts.js";
+import ts from "typescript";
 import type { Binder } from "./binder.js";
 import {
   clampedEndpoints,
@@ -3091,7 +3091,7 @@ function memberParamModifier(
   p: ts.ParameterDeclaration,
   sf: ts.SourceFile,
 ): FailedDecl | undefined {
-  const mods = p.getModifiers() ?? [];
+  const mods = ts.getModifiers(p) ?? [];
   return mods.length > 0 ? constructAt(mods[0]!, mods[0]!.kind, sf) : undefined;
 }
 
@@ -3336,14 +3336,10 @@ const FIELD_MODIFIERS = new Set([
   ts.SyntaxKind.ReadonlyKeyword,
 ]);
 
-/** Whether a member is declared with `?`. 7 holds `?` and `!` in the one
- * `postfixToken`. */
-function isOptional(m: ts.PropertyDeclaration | ts.MethodDeclaration): boolean {
-  return m.postfixToken?.kind === ts.SyntaxKind.QuestionToken;
-}
-
 function hasModifier(m: ts.ClassElement, kind: ts.SyntaxKind): boolean {
-  return (m.getModifiers() ?? []).some((x) => x.kind === kind);
+  return (ts.getModifiers(m as ts.HasModifiers) ?? []).some(
+    (x) => x.kind === kind,
+  );
 }
 
 interface ClassWalk {
@@ -3372,7 +3368,7 @@ function walkClass(
       module: qualifier,
       name: qualifiedName(member, className, isStatic),
     });
-  const decorators = ts.getDecorators(cls);
+  const decorators = ts.getDecorators(cls) ?? [];
   if (decorators[0] !== undefined)
     return constructAt(decorators[0], decorators[0].kind, sf);
   const heritage = cls.heritageClauses?.[0];
@@ -3380,7 +3376,7 @@ function walkClass(
   const typeParam = cls.typeParameters?.[0];
   if (typeParam !== undefined)
     return constructAt(typeParam, typeParam.kind, sf);
-  for (const m of cls.getModifiers() ?? []) {
+  for (const m of ts.getModifiers(cls) ?? []) {
     if (
       m.kind === ts.SyntaxKind.AbstractKeyword ||
       m.kind === ts.SyntaxKind.DeclareKeyword
@@ -3409,8 +3405,7 @@ function walkClass(
   const memberFailed = new Map<string, FailedDecl>();
   for (const m of cls.members) {
     if (ts.isSemicolonClassElement(m)) continue;
-    const name = ts.getNameOfDeclaration(m);
-    const memberDecorators = ts.getDecorators(m);
+    const memberDecorators = ts.getDecorators(m as ts.HasDecorators) ?? [];
     if (memberDecorators[0] !== undefined)
       return constructAt(memberDecorators[0], memberDecorators[0].kind, sf);
     if (
@@ -3418,15 +3413,15 @@ function walkClass(
       ts.isClassStaticBlockDeclaration(m) ||
       ts.isSetAccessorDeclaration(m)
     ) {
-      return constructAt(name ?? m, m.kind, sf);
+      return constructAt(m.name ?? m, m.kind, sf);
     }
-    if (name !== undefined && ts.isComputedPropertyName(name))
-      return constructAt(name, name.kind, sf);
+    if (m.name !== undefined && ts.isComputedPropertyName(m.name))
+      return constructAt(m.name, m.name.kind, sf);
     const isStatic = hasModifier(m, ts.SyntaxKind.StaticKeyword);
     const spelling =
-      name !== undefined &&
-      (ts.isIdentifier(name) || ts.isPrivateIdentifier(name))
-        ? name.text
+      m.name !== undefined &&
+      (ts.isIdentifier(m.name) || ts.isPrivateIdentifier(m.name))
+        ? m.name.text
         : undefined;
     if (ts.isConstructorDeclaration(m)) {
       // A bodiless overload signature declares nothing, like a function's.
@@ -3440,11 +3435,11 @@ function walkClass(
       continue;
     }
     if (ts.isPropertyDeclaration(m)) {
-      for (const mod of m.getModifiers() ?? []) {
+      for (const mod of ts.getModifiers(m) ?? []) {
         if (!FIELD_MODIFIERS.has(mod.kind))
           return constructAt(mod, mod.kind, sf);
       }
-      if (m.initializer !== undefined || isOptional(m))
+      if (m.initializer !== undefined || m.questionToken !== undefined)
         return constructAt(m, m.kind, sf);
       if (m.type === undefined) return constructAt(m, m.kind, sf);
       const ty = declaredValueTy(m.type, sf, fieldReg);
@@ -3819,7 +3814,7 @@ function methodFailure(
   const typeParam = m.typeParameters?.[0];
   if (typeParam !== undefined)
     return constructAt(typeParam, typeParam.kind, sf);
-  if (isOptional(m)) return constructAt(m, m.kind, sf);
+  if (m.questionToken !== undefined) return constructAt(m, m.kind, sf);
   if (RESERVED_MEMBERS.has(spelling))
     return memberNameFailure(className, spelling, "reserves the name");
   const params = walkParams(m.parameters, sf, reg, methodParamFailure);
@@ -3936,8 +3931,15 @@ function walkFunction(
 function parseAtomExpr(
   js: string,
 ): { sf: ts.SourceFile; expr: ts.Expression } | undefined {
-  const sf = ts.createSourceFile("atom.ts", `(${js});`);
-  if (ts.hasSyntaxError(sf)) return undefined;
+  const sf = ts.createSourceFile(
+    "atom.ts",
+    `(${js});`,
+    ts.ScriptTarget.Latest,
+    true,
+  );
+  const diags = (sf as unknown as { parseDiagnostics: readonly unknown[] })
+    .parseDiagnostics;
+  if (diags.length > 0) return undefined;
   const stmt = sf.statements[0] as ts.ExpressionStatement;
   return { sf, expr: stmt.expression };
 }
@@ -4681,7 +4683,7 @@ function exportTable(sf: ts.SourceFile): ExportTable {
       }
       continue;
     }
-    const exported = (stmt.getModifiers() ?? []).some(
+    const exported = (ts.getModifiers(stmt as ts.HasModifiers) ?? []).some(
       (m) => m.kind === ts.SyntaxKind.ExportKeyword,
     );
     if (exported)
@@ -4695,7 +4697,9 @@ function exportTable(sf: ts.SourceFile): ExportTable {
 function exportsOf(target: { file: string; text: string }, c: EmitClosure) {
   let table = c.exports.get(target.file);
   if (table === undefined) {
-    table = exportTable(ts.createSourceFile(target.file, target.text));
+    table = exportTable(
+      ts.createSourceFile(target.file, target.text, ts.ScriptTarget.Latest),
+    );
     c.exports.set(target.file, table);
   }
   return table;
@@ -4848,7 +4852,7 @@ function walkEmitModule(
   qualifier: string,
   c: EmitClosure,
 ): ReadonlyMap<string, ModelRef> {
-  const sf = ts.createSourceFile(label, text);
+  const sf = ts.createSourceFile(label, text, ts.ScriptTarget.Latest, true);
   const names = new Map<string, ModelRef>();
   c.exports.set(file, exportTable(sf));
   const cycles = new Map<string, ModelRef>();
@@ -4903,7 +4907,7 @@ function walkEmitModule(
       // structure to hang a surviving member on.
       c.failed.set(key(className), walked);
       for (const member of stmt.members) {
-        const name = ts.getNameOfDeclaration(member);
+        const name = member.name;
         // A constructor has no name node; its spelling is synthesized, as
         // the modeling path synthesizes it when registering the ctor.
         const spelling = ts.isConstructorDeclaration(member)
@@ -4912,9 +4916,9 @@ function walkEmitModule(
             ? name.text
             : undefined;
         if (spelling === undefined) continue;
-        const isStatic = (member.getModifiers() ?? []).some(
-          (m) => m.kind === ts.SyntaxKind.StaticKeyword,
-        );
+        const isStatic = (
+          ts.getModifiers(member as ts.HasModifiers) ?? []
+        ).some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
         c.failed.set(key(qualifiedName(spelling, className, isStatic)), walked);
       }
       continue;
@@ -4925,7 +4929,7 @@ function walkEmitModule(
     if (ts.isVariableStatement(stmt)) {
       const admissible =
         (stmt.declarationList.flags & ts.NodeFlags.Const) !== 0 &&
-        (stmt.getModifiers() ?? []).every(
+        (ts.getModifiers(stmt) ?? []).every(
           (m) => m.kind === ts.SyntaxKind.ExportKeyword,
         );
       const binds = (name: string) =>
