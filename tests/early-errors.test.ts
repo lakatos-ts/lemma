@@ -757,3 +757,309 @@ describe("early errors: a member named `#constructor`", () => {
     );
   });
 });
+
+const CONSTRUCTOR_FIELD = /Classes may not have a field named 'constructor'\./;
+
+describe("early errors: a field named `constructor`", () => {
+  it.each([
+    ["a string-keyed field", 'class C { "constructor"; }'],
+    ["one with an initializer", 'class C { "constructor" = 1; }'],
+    ["a single-quoted one", "class C { 'constructor'; }"],
+    ["one spelled with an escape", 'class C { "\\u0063onstructor"; }'],
+    ["a static field", 'class C { static "constructor"; }'],
+    [
+      "a static field with an initializer",
+      'class C { static "constructor" = 1; }',
+    ],
+    ["an `accessor` field", 'class C { accessor "constructor"; }'],
+    ["a class expression's field", '(class { "constructor"; });'],
+    [
+      "an inner class's field",
+      'class C { m() { class D { "constructor"; } } }',
+    ],
+  ])("refuses %s", (_what, source) => {
+    expect(refusal(source)).toMatch(CONSTRUCTOR_FIELD);
+  });
+
+  it.each([
+    ["a computed key", 'class C { ["constructor"]; }'],
+    ["a static computed key", 'class C { static ["constructor"] = 1; }'],
+    ["a longer name", 'class C { constructors; "constructor2"; }'],
+    ["another case", 'class C { Constructor; "CONSTRUCTOR"; }'],
+    ["an object literal's property", '({ constructor: 1, "constructor": 2 });'],
+  ])("allows %s", (_what, source) => {
+    expect(refusal(source)).toBeNull();
+  });
+
+  it("names the position of the name", () => {
+    expect(refusal('class C {\n  static "constructor" = 1;\n}')).toMatch(
+      /^early\.js:2:10: /,
+    );
+  });
+});
+
+const STATIC_PROTOTYPE =
+  /Classes may not have a static property named 'prototype'\./;
+
+describe("early errors: a static member named `prototype`", () => {
+  it.each([
+    ["a field", "class C { static prototype; }"],
+    ["a field with an initializer", "class C { static prototype = 1; }"],
+    ["a string-keyed field", 'class C { static "prototype"; }'],
+    ["a method", "class C { static prototype() {} }"],
+    ["a string-keyed method", 'class C { static "prototype"() {} }'],
+    ["a getter", "class C { static get prototype() { return 1; } }"],
+    ["a setter", "class C { static set prototype(v) {} }"],
+    ["a generator method", "class C { static *prototype() {} }"],
+    ["an async method", "class C { static async prototype() {} }"],
+    ["an async generator method", "class C { static async *prototype() {} }"],
+    ["an `accessor` field", "class C { static accessor prototype; }"],
+    ["one spelled with an escape", "class C { static \\u0070rototype; }"],
+    ["a class expression's field", "(class { static prototype; });"],
+    [
+      "an inner class's method",
+      "class C { m() { class D { static prototype() {} } } }",
+    ],
+  ])("refuses %s", (_what, source) => {
+    expect(refusal(source)).toMatch(STATIC_PROTOTYPE);
+  });
+
+  it.each([
+    ["a field that is not static", "class C { prototype; }"],
+    ["a method that is not static", "class C { prototype() {} }"],
+    [
+      "an accessor that is not static",
+      "class C { get prototype() { return 1; } }",
+    ],
+    ["a computed key", 'class C { static ["prototype"]; }'],
+    ["a computed method key", 'class C { static ["prototype"]() {} }'],
+    ["a private name", "class C { static #prototype; }"],
+    ["a longer name", "class C { static prototypes; }"],
+    [
+      "a use of `prototype`",
+      "class C { static m() { return this.prototype; } }",
+    ],
+    ["an object literal's members", "({ prototype: 1, prototype() {} });"],
+  ])("allows %s", (_what, source) => {
+    expect(refusal(source)).toBeNull();
+  });
+
+  it("names the position of the name", () => {
+    expect(refusal("class C {\n  static get prototype() {}\n}")).toMatch(
+      /^early\.js:2:14: /,
+    );
+  });
+});
+
+const CONSTRUCTOR_ACCESSOR = /Class constructor may not be an accessor\./;
+const CONSTRUCTOR_GENERATOR = /Class constructor may not be a generator\./;
+const CONSTRUCTOR_ASYNC =
+  /'async' modifier cannot appear on a constructor declaration\./;
+
+describe("early errors: a constructor that is a special method", () => {
+  it.each([
+    [
+      "a getter",
+      "class C { get constructor() { return 1; } }",
+      CONSTRUCTOR_ACCESSOR,
+    ],
+    ["a setter", "class C { set constructor(v) {} }", CONSTRUCTOR_ACCESSOR],
+    [
+      "a string-keyed getter",
+      'class C { get "constructor"() { return 1; } }',
+      CONSTRUCTOR_ACCESSOR,
+    ],
+    [
+      "a string-keyed setter",
+      'class C { set "constructor"(v) {} }',
+      CONSTRUCTOR_ACCESSOR,
+    ],
+    [
+      "a getter spelled with an escape",
+      "class C { get \\u0063onstructor() { return 1; } }",
+      CONSTRUCTOR_ACCESSOR,
+    ],
+    ["a generator", "class C { *constructor() {} }", CONSTRUCTOR_GENERATOR],
+    [
+      "a string-keyed generator",
+      'class C { *"constructor"() {} }',
+      CONSTRUCTOR_GENERATOR,
+    ],
+    [
+      "an async generator",
+      "class C { async *constructor() {} }",
+      CONSTRUCTOR_GENERATOR,
+    ],
+    [
+      "an async method",
+      "class C { async constructor() {} }",
+      CONSTRUCTOR_ASYNC,
+    ],
+    [
+      "a string-keyed async method",
+      'class C { async "constructor"() {} }',
+      CONSTRUCTOR_ASYNC,
+    ],
+    [
+      "a derived class's async method",
+      "class C extends B { async constructor() { super(); } }",
+      CONSTRUCTOR_ASYNC,
+    ],
+    [
+      "a class expression's getter",
+      "(class { get constructor() { return 1; } });",
+      CONSTRUCTOR_ACCESSOR,
+    ],
+    [
+      "an inner class's generator",
+      "class C { m() { class D { *constructor() {} } } }",
+      CONSTRUCTOR_GENERATOR,
+    ],
+  ])("refuses %s", (_what, source, message) => {
+    expect(refusal(source)).toMatch(message);
+  });
+
+  it.each([
+    ["a constructor", "class C { constructor() {} }"],
+    ["a string-keyed constructor", 'class C { "constructor"() {} }'],
+    ["a static method", "class C { static constructor() {} }"],
+    ["a static getter", "class C { static get constructor() { return 1; } }"],
+    ["a static setter", "class C { static set constructor(v) {} }"],
+    ["a static generator", "class C { static *constructor() {} }"],
+    ["a static async method", "class C { static async constructor() {} }"],
+    ["a static async generator", "class C { static async *constructor() {} }"],
+    ["a computed getter", 'class C { get ["constructor"]() { return 1; } }'],
+    ["a computed generator", 'class C { *["constructor"]() {} }'],
+    ["a computed async method", 'class C { async ["constructor"]() {} }'],
+    ["an object literal's getter", "({ get constructor() { return 1; } });"],
+    ["an object literal's setter", "({ set constructor(v) {} });"],
+    ["an object literal's generator", "({ *constructor() {} });"],
+    ["an object literal's async method", "({ async constructor() {} });"],
+    ["an object literal's async generator", "({ async *constructor() {} });"],
+  ])("allows %s", (_what, source) => {
+    expect(refusal(source)).toBeNull();
+  });
+
+  it("names the position of an accessor's name", () => {
+    expect(refusal("class C {\n  get constructor() {}\n}")).toMatch(
+      /^early\.js:2:7: /,
+    );
+  });
+
+  it("names the position of a generator's name", () => {
+    expect(refusal("class C {\n  async *constructor() {}\n}")).toMatch(
+      /^early\.js:2:10: /,
+    );
+  });
+
+  it("names the position of `async`", () => {
+    expect(refusal("class C {\n  async constructor() {}\n}")).toMatch(
+      /^early\.js:2:3: /,
+    );
+  });
+});
+
+const TWO_CONSTRUCTORS =
+  /Multiple constructor implementations are not allowed\./;
+
+describe("early errors: a second constructor", () => {
+  it.each([
+    ["two constructors", "class C { constructor() {} constructor() {} }"],
+    [
+      "a string-keyed second",
+      'class C { constructor() {} "constructor"() {} }',
+    ],
+    ["a string-keyed first", 'class C { "constructor"() {} constructor() {} }'],
+    [
+      "two with members between",
+      "class C { constructor() {} m() {} x; constructor(a) {} }",
+    ],
+    [
+      "two in a derived class",
+      "class C extends B { constructor() { super(); } constructor() { super(); } }",
+    ],
+    [
+      "two in a class expression",
+      "(class { constructor() {} constructor() {} });",
+    ],
+    [
+      "two in an inner class",
+      "class C { constructor() { class D { constructor() {} constructor() {} } } }",
+    ],
+  ])("refuses %s", (_what, source) => {
+    expect(refusal(source)).toMatch(TWO_CONSTRUCTORS);
+  });
+
+  it.each([
+    ["one constructor", "class C { constructor() {} }"],
+    ["one string-keyed constructor", 'class C { "constructor"() {} }'],
+    [
+      "a constructor and a static method of the name",
+      "class C { constructor() {} static constructor() {} }",
+    ],
+    [
+      "two static accessors of the name",
+      "class C { static get constructor() { return 1; } static set constructor(v) {} }",
+    ],
+    [
+      "a constructor and a computed method",
+      'class C { constructor() {} ["constructor"]() {} }',
+    ],
+    [
+      "a constructor in each of two classes",
+      "class C { constructor() {} } class D { constructor() {} }",
+    ],
+    [
+      "an inner class's constructor",
+      "class C { constructor() { class D { constructor() {} } } }",
+    ],
+    [
+      "an object literal's two methods",
+      "({ constructor() {}, constructor() {} });",
+    ],
+  ])("allows %s", (_what, source) => {
+    expect(refusal(source)).toBeNull();
+  });
+
+  it("names the position of the second", () => {
+    expect(
+      refusal("class C {\n  constructor() {}\n  constructor() {}\n}"),
+    ).toMatch(/^early\.js:3:3: /);
+  });
+
+  it("names the second of three", () => {
+    expect(
+      refusal(
+        "class C {\n  constructor() {}\n  constructor() {}\n  constructor() {}\n}",
+      ),
+    ).toMatch(/^early\.js:3:3: /);
+  });
+
+  it("is reported after an error inside the first", () => {
+    expect(
+      refusal("class C {\n  constructor() { super(); }\n  constructor() {}\n}"),
+    ).toMatch(/^early\.js:2:19: .*'super\(\)' is only allowed/);
+  });
+});
+
+describe("early errors: the first of several in a class body", () => {
+  it("reports a member's name ahead of what its body spells", () => {
+    expect(
+      refusal("class C {\n  static prototype() { return this.#x; }\n}"),
+    ).toMatch(/^early\.js:2:10: .*static property named 'prototype'/);
+  });
+
+  it("reports an earlier member's body ahead of a later member's name", () => {
+    expect(
+      refusal("class C {\n  m() { return this.#x; }\n  static prototype;\n}"),
+    ).toMatch(/^early\.js:2:21: .*Private name '#x' is not declared/);
+  });
+
+  it("reports a field named `constructor` ahead of a second constructor", () => {
+    expect(
+      refusal(
+        'class C {\n  constructor() {}\n  "constructor";\n  constructor() {}\n}',
+      ),
+    ).toMatch(/^early\.js:3:3: .*field named 'constructor'/);
+  });
+});
