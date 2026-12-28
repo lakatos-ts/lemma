@@ -20,8 +20,8 @@ export function qualifiedName(
  * identifiers joined by `#` (instance) / `.` (static). Segments are ASCII
  * TypeScript identifiers; unicode identifiers (e.g. `précis`) are legal
  * TypeScript but not matched — a known gap, kept so the pattern stays within
- * JSON Schema's ECMA-regex subset (spec/envelope.schema.json and
- * pabst/schemas/issue.schema.json each embed it; a sync test keeps
+ * JSON Schema's ECMA-regex subset (pabst's `schemas/envelope.schema.json`
+ * and `schemas/issue.schema.json` each embed it; pabst's tests keep
  * every spelling identical).
  */
 export const QUALIFIED_NAME_PATTERN =
