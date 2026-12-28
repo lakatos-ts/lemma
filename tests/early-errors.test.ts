@@ -439,3 +439,112 @@ describe("early errors: module syntax in a script", () => {
     ).toMatchObject({ type: "Unsupported" });
   });
 });
+
+const PRIVATE_NAME = /Private name '#[a-z]+' is not declared/;
+
+describe("early errors: test262's private-name negatives", () => {
+  // The bodies of the four `invalid-private-names-*` negatives under
+  // `test/language/global-code`, after the `$DONOTEVALUATE();` each opens
+  // with.
+  it.each([
+    ["call-expression-bad-reference.js", "(() => {})().#x\n"],
+    ["call-expression-this.js", "(() => this)().#x\n"],
+    ["member-expression-bad-reference.js", "something.#x\n"],
+    ["member-expression-this.js", "this.#x\n"],
+  ])("invalid-private-names-%s", (_name, body) => {
+    expect(refusal(`$DONOTEVALUATE();\n\n${body}`)).toMatch(
+      /Private name '#x' is not declared in an enclosing class\./,
+    );
+  });
+});
+
+describe("early errors: a private name", () => {
+  it.each([
+    ["an `in` check in global code", "#x in o;"],
+    ["a function in global code", "function f(o) { return o.#x; }"],
+    ["a name the class does not declare", "class C { #x; m() { this.#y; } }"],
+    [
+      "an `in` check for a name the class does not declare",
+      "class C { #x; m(o) { return #y in o; } }",
+    ],
+    ["a class that declares none", "class C { m() { this.#x; } }"],
+    ["the `extends` expression", "class C extends f(o.#x) { #x; }"],
+    ["a sibling class's name", "class C { #x; }\nclass D { m() { this.#x; } }"],
+    [
+      "an inner class's name in the outer one",
+      "class C { m(o) { o.#x; class D { #x; } } }",
+    ],
+    ["after the class", "class C { #x; }\no.#x;"],
+    ["an object literal's method", "({ m() { return this.#x; } });"],
+    ["an assignment target", "o.#x = 1;"],
+    ["a call", "o.#x();"],
+  ])("is refused in %s", (_where, source) => {
+    expect(refusal(source)).toMatch(PRIVATE_NAME);
+  });
+
+  it.each([
+    ["a method", "class C { #x; m(o) { this.#x; o.#x; return #x in o; } }"],
+    ["a getter", "class C { #x; get p() { return this.#x; } }"],
+    ["a setter", "class C { #x; set p(v) { this.#x = v; } }"],
+    ["a constructor", "class C { #x; constructor() { this.#x = 1; } }"],
+    ["a field initializer", "class C { #x = 1; y = this.#x; }"],
+    ["a static block", "class C { static #x; static { C.#x = 1; } }"],
+    ["a computed key", "class C { #x; [o.#x] = 1; }"],
+    ["a parameter default", "class C { #x; m(o, v = o.#x) {} }"],
+    [
+      "a nested function",
+      "class C { #x; m() { return function (o) { return o.#x; }; } }",
+    ],
+    ["a nested arrow", "class C { #x; m() { return (o) => #x in o; } }"],
+    [
+      "an object literal's method inside the class",
+      "class C { #x; m() { return { n(o) { return o.#x; } }; } }",
+    ],
+    ["a class expression", "(class { #x; m() { return this.#x; } });"],
+  ])("is allowed in %s of a class that declares it", (_where, source) => {
+    expect(refusal(source)).toBeNull();
+  });
+
+  it.each([
+    ["a method", "class C { #m() {} n() { this.#m(); } }"],
+    ["a getter", "class C { get #p() { return 1; } n() { return this.#p; } }"],
+    ["a setter", "class C { set #p(v) {} n() { this.#p = 1; } }"],
+    ["a static field", "class C { static #x; static n() { return C.#x; } }"],
+    ["a static method", "class C { static #m() {} n() { C.#m(); } }"],
+  ])("is declared by %s", (_member, source) => {
+    expect(refusal(source)).toBeNull();
+  });
+
+  it("may be used before the member that declares it", () => {
+    expect(refusal("class C { m() { return this.#x; } #x; }")).toBeNull();
+  });
+
+  it("is an outer class's to an inner class", () => {
+    expect(
+      refusal("class C { #x; m() { class D { n(o) { return o.#x; } } } }"),
+    ).toBeNull();
+    expect(
+      refusal("class C { #x; m() { return class extends f(this.#x) {}; } }"),
+    ).toBeNull();
+    expect(
+      refusal("class C { #x; m() { class D { #y; n(o) { o.#x; o.#y; } } } }"),
+    ).toBeNull();
+  });
+
+  it("names the position of the name, not of the expression", () => {
+    expect(refusal("something.#x;")).toMatch(/^early\.js:1:11: /);
+    expect(refusal("class C {\n  m(o) {\n    return #y in o;\n  }\n}")).toMatch(
+      /^early\.js:3:12: /,
+    );
+  });
+
+  it("names the name", () => {
+    expect(refusal("class C { #x; m() { this.#other; } }")).toMatch(
+      /Private name '#other' is not declared in an enclosing class\./,
+    );
+  });
+
+  it("is found inside an `Unsupported` subtree", () => {
+    expect(refusal("a?.[o.#x];")).toMatch(PRIVATE_NAME);
+  });
+});

@@ -953,14 +953,13 @@ describe("parseScript", () => {
   // scope resolves, which is why it has a node of its own rather than
   // being an Identifier.
   it("emits a private-name property", () => {
-    const program = parseScript('"use strict";\no.#x;\n', "pr.js");
-    expect(program.body[1]).toMatchObject({
-      expression: {
-        type: "MemberExpression",
-        computed: false,
-        property: { type: "PrivateIdentifier", name: "x" },
-      },
-    });
+    const program = parseScript(
+      '"use strict";\nclass A { #x; static h(o) { return o.#x; } }\n',
+      "pr.js",
+    );
+    expect(JSON.stringify(program)).toContain(
+      '"property":{"type":"PrivateIdentifier","name":"x"}',
+    );
     validate(program);
   });
 
