@@ -982,6 +982,10 @@ function classMember(
   if (ts.isConstructorDeclaration(m)) {
     if (!m.body) return unsupported(m);
     const parts = functionParts(m as unknown as ts.FunctionExpression, sf);
+    // tsc parses `static constructor() {}` as a constructor that has a
+    // modifier. JavaScript has it as a static method of that name, and
+    // the class's constructor is some other member or none.
+    const isMethod = isStatic(m);
     return {
       type: "MethodDefinition",
       key: { type: "Identifier", name: "constructor" },
@@ -993,9 +997,9 @@ function classMember(
         async: parts.async,
         generator: parts.generator,
       },
-      kind: "constructor",
+      kind: isMethod ? "method" : "constructor",
       computed: false,
-      static: false,
+      static: isMethod,
     };
   }
   if (

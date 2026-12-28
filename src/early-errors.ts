@@ -7,10 +7,13 @@
 // declared twice, and for a private name, `o.#x` or `#x in o`, that no
 // enclosing class declares, or that one class body declares twice; for a
 // `delete` whose operand is a private member, `delete o.#x`; and for a
-// class member named `#constructor`. This pass walks the tsc tree once,
-// tracking what the current position may spell, where it may jump, and
-// which private names are in scope, and throws a `ParseError` at the
-// first one that is not allowed.
+// class member named `#constructor`. A class body has names of its own
+// that are taken: a field may not be named `constructor`, nothing static
+// may be named `prototype`, and the constructor may not be an accessor, a
+// generator, or an async method, nor be declared twice. This pass walks
+// the tsc tree once, tracking what the current position may spell, where
+// it may jump, and which private names are in scope, and throws a
+// `ParseError` at the first one that is not allowed.
 //
 // It runs over the whole tree, including what the lowering replaces with
 // `Unsupported`: a script that is a `SyntaxError` is one wherever the
@@ -143,12 +146,10 @@ function duplicatePrivateNames(
       : ts.isSetAccessorDeclaration(member)
         ? "set"
         : "other";
-    const isStatic =
-      (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
     const first = seen.get(name.text);
     if (first === undefined) {
-      seen.set(name.text, { kind, isStatic });
-    } else if (first.isStatic !== isStatic) {
+      seen.set(name.text, { kind, isStatic: isStatic(member) });
+    } else if (first.isStatic !== isStatic(member)) {
       duplicates.set(
         name,
         `Duplicate identifier '${name.text}'. Static and instance elements cannot share the same private name.`,
@@ -163,6 +164,29 @@ function duplicatePrivateNames(
     }
   }
   return duplicates;
+}
+
+/** The name `member` declares, when it is one the rules for a class body
+ * compare: an identifier's or a string's, with its escapes read. A
+ * computed key names nothing until it runs, and neither a private name
+ * nor a number spells `constructor` or `prototype`. */
+function propertyName(member: ts.ClassElement): string | undefined {
+  const name = member.name;
+  return name !== undefined &&
+    (ts.isIdentifier(name) || ts.isStringLiteral(name))
+    ? name.text
+    : undefined;
+}
+
+/** The constructors of `node` after its first, none of which it may
+ * have. One with no body is a TypeScript overload and declares nothing. */
+function extraConstructors(
+  node: ts.ClassLikeDeclaration,
+): ts.ConstructorDeclaration[] {
+  return node.members
+    .filter(isConstructor)
+    .filter((member) => member.body !== undefined)
+    .slice(1);
 }
 
 /** `node` with the parentheses around it taken off: `((o.#x))` is
@@ -182,12 +206,27 @@ function isDerived(node: ts.ClassLikeDeclaration): boolean {
   );
 }
 
+function isStatic(member: ts.ClassElement): boolean {
+  return (ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static) !== 0;
+}
+
+/** Whether `node` is its class's constructor. tsc parses
+ * `static constructor() {}` as a constructor that has a modifier, and
+ * JavaScript has it as a static method of that name, which is no
+ * constructor. */
+function isConstructor(node: ts.Node): node is ts.ConstructorDeclaration {
+  return ts.isConstructorDeclaration(node) && !isStatic(node);
+}
+
 /** Throw a `ParseError` for the first construct in `sf` that stands
  * where JavaScript does not allow it: `new.target`, `super()`, `super.x`,
  * a jump with no target, a label declared twice, a private name no
  * enclosing class declares or one class body declares twice, a `delete`
- * of a private member, a member named `#constructor`, and, when
- * `moduleSyntax` is `refused`, an `import` or `export` declaration.
+ * of a private member, a member named `#constructor`, a field named
+ * `constructor`, a static member named `prototype`, a constructor that is
+ * an accessor, a generator, or an async method, a second constructor,
+ * and, when `moduleSyntax` is `refused`, an `import` or `export`
+ * declaration.
  * `fileName` names the source in the error. */
 export function checkEarlyErrors(
   sf: ts.SourceFile,
@@ -198,11 +237,50 @@ export function checkEarlyErrors(
     throw parseErrorAt(sf, fileName, node.getStart(sf), message);
   };
 
-  /** The second declarations of a private name in the class bodies
-   * entered so far. Each is refused when the walk reaches it, and not
-   * when its class is entered, so that the first offender in source
-   * order is the one reported. */
+  /** The second declarations of a private name, and the second
+   * constructors, in the class bodies entered so far. Each is refused
+   * when the walk reaches it, and not when its class is entered, so that
+   * the first offender in source order is the one reported. */
   const duplicates = new Map<ts.Node, string>();
+
+  /** The names a class body may not give `member`. An object literal has
+   * no such rules, so its members do not come here. */
+  const classMember = (member: ts.ClassElement): void => {
+    const name = propertyName(member);
+    if (name === "constructor" && ts.isPropertyDeclaration(member)) {
+      refuse(member.name, "Classes may not have a field named 'constructor'.");
+    }
+    if (name === "prototype" && isStatic(member)) {
+      refuse(
+        member.name!,
+        "Classes may not have a static property named 'prototype'.",
+      );
+    }
+    // tsc parses `constructor() {}` and `async constructor() {}` as
+    // constructors, which have no name. A field was refused above, so
+    // what is left under the name is an accessor or a generator, async
+    // or not.
+    if (name === "constructor" && !isStatic(member)) {
+      refuse(
+        member.name!,
+        ts.isGetAccessorDeclaration(member) ||
+          ts.isSetAccessorDeclaration(member)
+          ? "Class constructor may not be an accessor."
+          : "Class constructor may not be a generator.",
+      );
+    }
+    if (isConstructor(member)) {
+      const async = (member.modifiers ?? []).find(
+        (modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword,
+      );
+      if (async !== undefined) {
+        refuse(
+          async,
+          "'async' modifier cannot appear on a constructor declaration.",
+        );
+      }
+    }
+  };
 
   /** The jump rules at `node`, and where its children may jump. */
   const jump = (node: ts.Node, jumps: Jumps): Jumps => {
@@ -329,6 +407,9 @@ export function checkEarlyErrors(
         );
       }
     }
+    if (ts.isClassElement(node) && ts.isClassLike(node.parent)) {
+      classMember(node);
+    }
     // No member may be named `#constructor`, whatever kind it is. This
     // comes ahead of the duplicates so that the first of two is the one
     // reported.
@@ -374,7 +455,7 @@ export function checkEarlyErrors(
       ts.isPropertyDeclaration(node)
     ) {
       const inner =
-        ts.isConstructorDeclaration(node) && isDerived(node.parent)
+        isConstructor(node) && isDerived(node.parent)
           ? DERIVED_CONSTRUCTOR
           : METHOD;
       // A computed key is evaluated where the class or the object literal
@@ -392,6 +473,12 @@ export function checkEarlyErrors(
       const inner = privateNamesIn(node, names);
       for (const [name, message] of duplicatePrivateNames(node)) {
         duplicates.set(name, message);
+      }
+      for (const extra of extraConstructors(node)) {
+        duplicates.set(
+          extra,
+          "Multiple constructor implementations are not allowed.",
+        );
       }
       ts.forEachChild(node, (child) =>
         check(
