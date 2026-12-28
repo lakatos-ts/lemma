@@ -74,7 +74,8 @@ export type RefusalReason =
   /** A `@ensures` formula Lemma cannot read: a compile error, as a type
    * error is. */
   | "annotation"
-  /** The source does not parse. */
+  /** The source does not parse: the parser, or the early-error pass
+   * behind it, said so. A failure of the bridge itself is never this. */
   | "syntax";
 
 export type CheckedDocument = {
@@ -138,7 +139,9 @@ function read(file: string): string | Refused {
   }
 }
 
-/** `parseScript`, with the one error it throws as a refusal. */
+/** `parseScript`, with a `ParseError` as a refusal. Anything else it
+ * throws is the bridge's own failure, not the file's, and is not caught:
+ * a crash must never read as a script that does not parse. */
 function parsed(
   file: string,
   gated: boolean,
@@ -157,8 +160,9 @@ function parsed(
       script === undefined ? { moduleSyntax: "refused" } : {},
     );
   } catch (e) {
+    if (!(e instanceof ParseError)) throw e;
     return {
-      ...refused(file, gated, "syntax", (e as ParseError).message),
+      ...refused(file, gated, "syntax", e.message),
       ...carried,
     };
   }
