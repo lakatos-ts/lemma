@@ -39,9 +39,13 @@ export type Admission =
       refusals: Refusal[];
     };
 
+/** The one wording of the no-tsconfig refusal: a document's `message` and
+ * each of its annotations' `error` both carry it. The remedy names the
+ * current directory because that is the only place `parsedTsconfig` looks. */
 export const NO_TSCONFIG =
   "no tsconfig.json: lakatos type checks the program before analyzing it " +
-  "and needs the project's compiler options to do so";
+  "and needs the project's compiler options; " +
+  "add a tsconfig.json to the directory you run it from";
 
 export function outsideProgram(file: string): string {
   return `${file} is not part of the program tsconfig.json describes, so it was not type checked`;
