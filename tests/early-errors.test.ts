@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ParseError, parseScript } from "../src/estree.js";
+import { stripTypes } from "../src/strip-types.js";
 
 /** The error `source` is refused with, or `null` when it parses. */
 function refusal(source: string): string | null {
@@ -1061,5 +1062,213 @@ describe("early errors: the first of several in a class body", () => {
         'class C {\n  constructor() {}\n  "constructor";\n  constructor() {}\n}',
       ),
     ).toMatch(/^early\.js:3:3: .*field named 'constructor'/);
+  });
+});
+
+const RESERVED_WORD =
+  /Identifier expected\. '[a-z]+' is a reserved word in strict mode\./;
+
+/** The words strict code may not use as an identifier. */
+const STRICT_RESERVED = [
+  "implements",
+  "interface",
+  "let",
+  "package",
+  "private",
+  "protected",
+  "public",
+  "static",
+  "yield",
+];
+
+describe("early errors: test262's strict reserved word negative", () => {
+  // `test/language/global-code/yield-strict.js`, as thales assembles it:
+  // the test is `onlyStrict`, so the directive goes on top.
+  it("yield-strict.js", () => {
+    expect(refusal('"use strict";\n$DONOTEVALUATE();\n\nyield;\n')).toMatch(
+      /^early\.js:4:1: Identifier expected\. 'yield' is a reserved word in strict mode\.$/,
+    );
+  });
+
+  it("parses as written, with no directive", () => {
+    expect(refusal("$DONOTEVALUATE();\n\nyield;\n")).toBeNull();
+  });
+});
+
+describe("early errors: a strict reserved word as an identifier", () => {
+  // Each word in each of the three positions the rule names. `refused` is
+  // under `"use strict"`, and the same text with no directive is sloppy
+  // code, where every one of them is an identifier like any other.
+  //
+  //             reference  binding  label
+  // implements  refused    refused  refused
+  // interface   refused    refused  refused
+  // let         refused    refused  refused
+  // package     refused    refused  refused
+  // private     refused    refused  refused
+  // protected   refused    refused  refused
+  // public      refused    refused  refused
+  // static      refused    refused  refused
+  // yield       refused    refused  refused
+  const POSITIONS: [string, (word: string) => string][] = [
+    ["reference", (word) => `${word};`],
+    ["binding", (word) => `var ${word};`],
+    ["label", (word) => `${word}: ;`],
+  ];
+  const TABLE = STRICT_RESERVED.flatMap((word) =>
+    POSITIONS.map(([position, spell]): [string, string, string] => [
+      word,
+      position,
+      spell(word),
+    ]),
+  );
+
+  it.each(TABLE)("refuses `%s` as a %s in strict code", (word, _p, text) => {
+    const message = refusal(`"use strict";\n${text}\n`);
+    expect(message).toMatch(RESERVED_WORD);
+    expect(message).toContain(`'${word}'`);
+  });
+
+  it.each(TABLE)("allows `%s` as a %s in sloppy code", (_word, _p, text) => {
+    expect(refusal(`${text}\n`)).toBeNull();
+  });
+
+  // The other spellings of the three positions.
+  it.each([
+    ["a reference inside an expression", "f(public + 1);"],
+    ["an assignment target", "public = 1;"],
+    ["an update target", "public++;"],
+    ["a shorthand property", "({ public });"],
+    ["a shorthand assignment target", "({ public } = o);"],
+    ["a renamed assignment target", "({ x: public } = o);"],
+    ["a computed key", "({ [public]: 1 });"],
+    ["a `let` binding", "let public;"],
+    ["a `const` binding", "const public = 1;"],
+    ["a function's name", "function public() {}"],
+    ["a function expression's name", "(function public() {});"],
+    ["a parameter", "function f(public) {}"],
+    ["an arrow function's parameter", "(public) => 1;"],
+    ["an arrow function's bare parameter", "public => 1;"],
+    ["a rest parameter", "function f(...public) {}"],
+    ["a destructured binding", "var { public } = o;"],
+    ["a renamed destructured binding", "var { x: public } = o;"],
+    ["an array-destructured binding", "var [public] = o;"],
+    ["a `catch` parameter", "try {} catch (public) {}"],
+    ["a class's name", "class public {}"],
+    ["a class expression's name", "(class public {});"],
+    ["the label of a `break`", "a: while (x) { break public; }"],
+    ["the label of a `continue`", "a: while (x) { continue public; }"],
+  ])("refuses %s", (_name, text) => {
+    expect(refusal(`"use strict";\n${text}\n`)).toMatch(RESERVED_WORD);
+    // The same text with a word that is not reserved, which the two
+    // jumps are still refused for: they have no such label.
+    const plain = text.replaceAll("public", "open");
+    expect(refusal(`"use strict";\n${plain}\n`) ?? "").not.toMatch(
+      RESERVED_WORD,
+    );
+  });
+
+  it("refuses the word however it is spelled", () => {
+    expect(refusal('"use strict";\nvar l\\u0065t;\n')).toMatch(
+      /'let' is a reserved word in strict mode\./,
+    );
+  });
+
+  it("names the position of the word", () => {
+    expect(refusal('"use strict";\nf(1, yield);\n')).toMatch(
+      /^early\.js:2:6: /,
+    );
+  });
+
+  it("reports a reserved label ahead of the jump it does not have", () => {
+    expect(refusal('"use strict";\nwhile (x) { break yield; }\n')).toMatch(
+      RESERVED_WORD,
+    );
+  });
+});
+
+describe("early errors: a strict reserved word that is no identifier", () => {
+  const NAMES: [string, (word: string) => string][] = [
+    ["an object key", (word) => `({ ${word}: 1 });`],
+    ["a member access", (word) => `o.${word};`],
+    ["an optional member access", (word) => `o?.${word};`],
+    ["an object's method", (word) => `({ ${word}() {} });`],
+    ["an object's getter", (word) => `({ get ${word}() { return 1; } });`],
+    ["a class's method", (word) => `class C { ${word}() {} }`],
+    ["a class's static method", (word) => `class C { static ${word}() {} }`],
+    ["a class's setter", (word) => `class C { set ${word}(v) {} }`],
+    ["a class's field", (word) => `class C { ${word} = 1; }`],
+    ["a destructuring key", (word) => `var { ${word}: x } = o;`],
+    ["an assignment pattern's key", (word) => `({ ${word}: x } = o);`],
+    ["a string", (word) => `"${word}";`],
+  ];
+
+  it.each(
+    STRICT_RESERVED.flatMap((word) =>
+      NAMES.map(([name, spell]): [string, string, string] => [
+        word,
+        name,
+        spell(word),
+      ]),
+    ),
+  )("allows `%s` as %s", (_word, _name, text) => {
+    expect(refusal(`"use strict";\n${text}\n`)).toBeNull();
+  });
+
+  it("leaves `yield` in a generator to the lowering", () => {
+    expect(
+      refusal('"use strict";\nfunction* g() { yield; yield 1; }\n'),
+    ).toBeNull();
+  });
+});
+
+describe("early errors: where code is strict", () => {
+  it.each([
+    ["a function's body", 'function f() { "use strict"; var yield; }'],
+    ["its own name", 'function yield() { "use strict"; }'],
+    ["a function expression's name", '(function yield() { "use strict"; });'],
+    ["its parameter", 'function f(yield) { "use strict"; }'],
+    ["an arrow function's parameter", '(yield) => { "use strict"; };'],
+    ["a method's parameter", '({ m(yield) { "use strict"; } });'],
+    ["a function inside it", 'function f() { "use strict"; () => yield; }'],
+    ["a later directive", 'function f() { "a"; "use strict"; var yield; }'],
+    ["a single-quoted directive", "function f() { 'use strict'; var yield; }"],
+    [
+      "a function inside a strict script",
+      '"use strict";\nfunction f() { yield; }',
+    ],
+    ["a class's body", "class C { m() { var yield; } }"],
+    ["a class's name", "class yield {}"],
+    ["a class's `extends`", "(class extends yield {});"],
+    ["a class's computed key", "(class { [yield]() {} });"],
+    ["a class's field initializer", "class C { x = yield; }"],
+    ["a class's static block", "class C { static { yield; } }"],
+    ["a function inside a class", "class C { m() { return () => yield; } }"],
+  ])("refuses a reserved word in %s", (_name, text) => {
+    expect(refusal(`${text}\n`)).toMatch(RESERVED_WORD);
+  });
+
+  it.each([
+    ["before a strict function", 'yield; function f() { "use strict"; }'],
+    ["after a strict function", 'function f() { "use strict"; } yield;'],
+    ["after a class", "class C {} yield;"],
+    ["with a directive after a statement", 'f(); "use strict"; yield;'],
+    ["with a parenthesized string", '("use strict"); yield;'],
+    ["with an escaped directive", '"use\\x20strict"; yield;'],
+    ["with another directive", '"use strong"; yield;'],
+    [
+      "in a function with a directive after a statement",
+      'function f() { f(); "use strict"; yield; }',
+    ],
+    ["in an arrow function with no block", '() => "use strict" + yield;'],
+  ])("allows a reserved word %s", (_name, text) => {
+    expect(refusal(`${text}\n`)).toBeNull();
+  });
+
+  it("refuses one in a TypeScript module's stripped text", () => {
+    // `stripTypes` puts the directive on top of every module's text.
+    expect(
+      refusal(stripTypes("export const yield = 1;\n", "early.ts")),
+    ).toMatch(RESERVED_WORD);
   });
 });
