@@ -10,9 +10,12 @@
 // class member named `#constructor`. A class body has names of its own
 // that are taken: a field may not be named `constructor`, nothing static
 // may be named `prototype`, and the constructor may not be an accessor, a
-// generator, or an async method, nor be declared twice. This pass walks
-// the tsc tree once, tracking what the current position may spell, where
-// it may jump, and which private names are in scope, and throws a
+// generator, or an async method, nor be declared twice. And strict code
+// may not use `yield`, `let`, `static`, or one of the six other words it
+// reserves as an identifier: tsc refuses those in its binder, which the
+// bridge does not run either. This pass walks the tsc tree once, tracking
+// what the current position may spell, where it may jump, which private
+// names are in scope, and whether the code is strict, and throws a
 // `ParseError` at the first one that is not allowed.
 //
 // It runs over the whole tree, including what the lowering replaces with
@@ -197,6 +200,78 @@ function unparenthesized(node: ts.Expression): ts.Expression {
   return inner;
 }
 
+/** Whether `statements` open with a directive prologue that holds
+ * `"use strict"`. A directive is a statement that is nothing but a string
+ * literal, and this one is spelled exactly so: an escape in it, or
+ * parentheses around it, make it some other statement. */
+function hasUseStrict(
+  statements: readonly ts.Statement[],
+  sf: ts.SourceFile,
+): boolean {
+  for (const statement of statements) {
+    if (
+      !ts.isExpressionStatement(statement) ||
+      !ts.isStringLiteral(statement.expression)
+    ) {
+      return false;
+    }
+    const literal = statement.expression;
+    const spelled = sf.text.slice(literal.getStart(sf) + 1, literal.end - 1);
+    if (spelled === "use strict") return true;
+  }
+  return false;
+}
+
+/** Whether `node` makes the code it holds strict, when what encloses it
+ * is not. A class is strict throughout, its name and its `extends`
+ * expression included. A function whose body opens with the directive is
+ * strict from its name and its parameters on, which is why this is asked
+ * of the function and not of its body. */
+function startsStrictCode(node: ts.Node, sf: ts.SourceFile): boolean {
+  if (ts.isClassLike(node)) return true;
+  if (ts.isSourceFile(node)) return hasUseStrict(node.statements, sf);
+  if (!ts.isFunctionLike(node)) return false;
+  const body = (node as { body?: ts.Node }).body;
+  return (
+    body !== undefined && ts.isBlock(body) && hasUseStrict(body.statements, sf)
+  );
+}
+
+/** Whether `node` is one of the words strict code reserves: `implements`,
+ * `interface`, `let`, `package`, `private`, `protected`, `public`,
+ * `static`, and `yield`. An escape in it changes nothing: `l\u0065t` is
+ * `let`. */
+function isStrictReservedWord(node: ts.Identifier): boolean {
+  const keyword = ts.identifierToKeywordKind(node);
+  return (
+    keyword !== undefined &&
+    keyword >= ts.SyntaxKind.FirstFutureReservedWord &&
+    keyword <= ts.SyntaxKind.LastFutureReservedWord
+  );
+}
+
+/** Whether `node` is a name and no identifier: a property's, where any
+ * word may stand. What is left is a reference, a binding, or a label.
+ * This is the test tsc's binder makes (`isIdentifierName`), less the
+ * parents only TypeScript and JSX have. */
+function isPropertyName(node: ts.Identifier): boolean {
+  const parent = node.parent;
+  if (
+    ts.isPropertyAccessExpression(parent) ||
+    ts.isPropertyAssignment(parent) ||
+    ts.isPropertyDeclaration(parent) ||
+    ts.isMethodDeclaration(parent) ||
+    ts.isGetAccessorDeclaration(parent) ||
+    ts.isSetAccessorDeclaration(parent)
+  ) {
+    return parent.name === node;
+  }
+  if (ts.isBindingElement(parent) || ts.isImportSpecifier(parent)) {
+    return parent.propertyName === node;
+  }
+  return ts.isExportSpecifier(parent);
+}
+
 /** How a script's author asked for module syntax to be treated. */
 export type ModuleSyntax = "refused" | "lowered";
 
@@ -225,7 +300,8 @@ function isConstructor(node: ts.Node): node is ts.ConstructorDeclaration {
  * of a private member, a member named `#constructor`, a field named
  * `constructor`, a static member named `prototype`, a constructor that is
  * an accessor, a generator, or an async method, a second constructor,
- * and, when `moduleSyntax` is `refused`, an `import` or `export`
+ * a word strict code reserves used as an identifier in strict code, and,
+ * when `moduleSyntax` is `refused`, an `import` or `export`
  * declaration.
  * `fileName` names the source in the error. */
 export function checkEarlyErrors(
@@ -348,7 +424,29 @@ export function checkEarlyErrors(
     allowed: Allowed,
     outer: Jumps,
     names: ReadonlySet<string>,
+    enclosingStrict: boolean,
   ): void => {
+    const strict = enclosingStrict || startsStrictCode(node, sf);
+    if (strict) {
+      // The label of a jump is looked at here and not when the walk
+      // reaches it, so that a reserved one is what `break yield;` is
+      // refused for, and not the label it does not have.
+      const word = ts.isIdentifier(node)
+        ? node
+        : ts.isBreakOrContinueStatement(node)
+          ? node.label
+          : undefined;
+      if (
+        word !== undefined &&
+        isStrictReservedWord(word) &&
+        !isPropertyName(word)
+      ) {
+        refuse(
+          word,
+          `Identifier expected. '${word.text}' is a reserved word in strict mode.`,
+        );
+      }
+    }
     if (moduleSyntax === "refused") {
       if (ts.isImportDeclaration(node)) {
         refuse(node, "An 'import' declaration can only be used in a module.");
@@ -440,11 +538,15 @@ export function checkEarlyErrors(
     // An arrow function has none of the three of its own, so it is not
     // here: it falls through with what its surroundings allow.
     if (ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node)) {
-      ts.forEachChild(node, (child) => check(child, FUNCTION, jumps, names));
+      ts.forEachChild(node, (child) =>
+        check(child, FUNCTION, jumps, names, strict),
+      );
       return;
     }
     if (ts.isClassStaticBlockDeclaration(node)) {
-      ts.forEachChild(node, (child) => check(child, METHOD, jumps, names));
+      ts.forEachChild(node, (child) =>
+        check(child, METHOD, jumps, names, strict),
+      );
       return;
     }
     if (
@@ -461,7 +563,13 @@ export function checkEarlyErrors(
       // A computed key is evaluated where the class or the object literal
       // is, so it takes the surroundings' allowance and not the member's.
       ts.forEachChild(node, (child) =>
-        check(child, child === node.name ? allowed : inner, jumps, names),
+        check(
+          child,
+          child === node.name ? allowed : inner,
+          jumps,
+          names,
+          strict,
+        ),
       );
       return;
     }
@@ -486,13 +594,16 @@ export function checkEarlyErrors(
           allowed,
           jumps,
           ts.isHeritageClause(child) ? names : inner,
+          strict,
         ),
       );
       return;
     }
     // Everything else is part of whatever encloses it.
-    ts.forEachChild(node, (child) => check(child, allowed, jumps, names));
+    ts.forEachChild(node, (child) =>
+      check(child, allowed, jumps, names, strict),
+    );
   };
 
-  check(sf, SCRIPT, NO_JUMPS, NO_PRIVATE_NAMES);
+  check(sf, SCRIPT, NO_JUMPS, NO_PRIVATE_NAMES, false);
 }
