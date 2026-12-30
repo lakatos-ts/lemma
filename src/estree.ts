@@ -34,6 +34,16 @@ export interface Literal {
   raw: string;
 }
 
+/** A BigInt literal. ESTree makes it a `Literal` whose `value` is a
+ * BigInt, which JSON cannot carry, so it is its own node here: `value`
+ * is the mathematical value in decimal digits, whatever base and
+ * separators the source spelled it with. */
+export interface BigIntLiteral {
+  type: "BigIntLiteral";
+  value: string;
+  raw: string;
+}
+
 /** A target with a default. ESTree spells `function f(x = 1) {}`'s
  * parameter this way, and `const [a = 1] = xs`'s element and
  * `({ a = 1 } = o)`'s property too; `left` is the target and `right` the
@@ -301,6 +311,7 @@ export interface ClassExpression {
 
 export type Expression =
   | Literal
+  | BigIntLiteral
   | Identifier
   | ThisExpression
   | MetaProperty
@@ -508,6 +519,21 @@ function rawText(node: ts.Node, sf: ts.SourceFile): string {
   return sf.text.slice(node.getStart(sf), node.end);
 }
 
+/** A BigInt literal's mathematical value in decimal digits. tsc's `text`
+ * keeps the `n` suffix, and the source may spell a base prefix and
+ * separators; `BigInt` reads the first and the second are dropped. */
+function bigIntDigits(node: ts.BigIntLiteral): string {
+  return BigInt(node.text.slice(0, -1).replaceAll("_", "")).toString();
+}
+
+/** A BigInt literal as a property name. A LiteralPropertyName that is a
+ * NumericLiteral names the property ToString of its value does (13.2.5.5),
+ * and a BigInt's ToString is its decimal digits with no suffix: `{ 1n: 2 }`
+ * has the property `"1"`. So the key is the string literal it means. */
+function bigIntKey(node: ts.BigIntLiteral, sf: ts.SourceFile): Literal {
+  return { type: "Literal", value: bigIntDigits(node), raw: rawText(node, sf) };
+}
+
 const ASSIGNMENT_OPERATORS = new Set([
   "=",
   "+=",
@@ -568,8 +594,8 @@ function bindingName(name: ts.BindingName, sf: ts.SourceFile): Pattern {
     if (bound.type === "RestElement") return bound;
     const key = e.propertyName ? propertyKey(e.propertyName, sf) : undefined;
     if (e.propertyName && !key) {
-      // A `BigIntLiteral` or a private name as a property name: ESTree
-      // has no node for either, so the property refuses in place.
+      // A private name as a property name: ESTree has no node for it
+      // here, so the property refuses in place.
       return {
         type: "Property",
         key: { type: "Identifier", name: "" },
@@ -723,8 +749,8 @@ function patternTarget(node: ts.Expression, sf: ts.SourceFile): Pattern {
 }
 
 /** An object-literal member's key, and whether it was written in
- * brackets. A key ESTree has no node for — a `BigIntLiteral`, a private
- * name — is `undefined`, and the member is refused where it stands. */
+ * brackets. A key ESTree has no node for — a private name — is
+ * `undefined`, and the member is refused where it stands. */
 function propertyKey(
   name: ts.PropertyName,
   sf: ts.SourceFile,
@@ -750,6 +776,9 @@ function propertyKey(
       },
       computed: false,
     };
+  }
+  if (ts.isBigIntLiteral(name)) {
+    return { key: bigIntKey(name, sf), computed: false };
   }
   return undefined;
 }
@@ -936,6 +965,7 @@ function memberKey(
       raw: rawText(name, sf),
     };
   }
+  if (ts.isBigIntLiteral(name)) return bigIntKey(name, sf);
   return undefined;
 }
 
@@ -1157,6 +1187,13 @@ function expression(node: ts.Expression, sf: ts.SourceFile): Expression {
     return {
       type: "Literal",
       value: Number(node.text),
+      raw: rawText(node, sf),
+    };
+  }
+  if (ts.isBigIntLiteral(node)) {
+    return {
+      type: "BigIntLiteral",
+      value: bigIntDigits(node),
       raw: rawText(node, sf),
     };
   }

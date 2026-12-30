@@ -396,8 +396,6 @@ describe("parseScript", () => {
   // expression position — and the other two are TypeScript.
   const REFUSED_MEMBERS: [string, string, string][] = [
     ["an initialized shorthand", "{ a = 1 }", "EqualsToken"],
-    ["a BigInt key", "{ 1n: 2 }", "BigIntLiteral"],
-    ["a BigInt method key", "{ 1n() {} }", "BigIntLiteral"],
     ["a TypeScript modifier", "{ readonly m() {} }", "ReadonlyKeyword"],
     ["a return type annotation", "{ m(): number {} }", "NumberKeyword"],
     ["a type parameter", "{ m<T>() {} }", "TypeParameter"],
@@ -1297,7 +1295,6 @@ describe("parseScript", () => {
   // left side as a literal, so each of these is a *member* of it that is
   // not a target, and each refuses where it stands.
   it.each([
-    ["a BigInt key", "({ 1n: a } = o);", "BigIntLiteral"],
     ["a method", "({ m() {} } = o);", "MethodDeclaration"],
     ["a literal element", "[1] = xs;", "NumericLiteral"],
   ])("refuses %s in an assignment pattern", (_what, source, kind) => {
@@ -1306,14 +1303,45 @@ describe("parseScript", () => {
     validate(program);
   });
 
-  it("refuses a BigInt property name in a binding pattern", () => {
-    const program = parseScript(
-      '"use strict";\nfunction f({ 1n: a }) {}\n',
-      "bb.js",
-    );
-    expect(JSON.stringify(program)).toContain('"kind":"BigIntLiteral"');
+  // A BigInt literal crosses as its own node, its value in decimal
+  // digits whatever base and separators the source spelled.
+  it.each([
+    ["decimal", "123n", "123"],
+    ["zero", "0n", "0"],
+    ["hex", "0x1Fn", "31"],
+    ["octal", "0o17n", "15"],
+    ["binary", "0b101n", "5"],
+    ["separators", "1_000_000n", "1000000"],
+    ["past 2^53", "9007199254740993n", "9007199254740993"],
+  ])("emits a %s BigInt literal", (_what, source, value) => {
+    const program = parseScript(`"use strict";\n${source};\n`, "bi.js");
+    expect(program.body[1]).toEqual({
+      type: "ExpressionStatement",
+      expression: { type: "BigIntLiteral", value, raw: source },
+    });
     validate(program);
   });
+
+  // As a property name it is the string key it means (13.2.5.5): ToString
+  // of a BigInt has no suffix, so `1n` names the property `"1"`.
+  it.each([
+    ["an object literal", "({ 0x10n: 2 });"],
+    ["a method", "({ 0x10n() {} });"],
+    ["an assignment pattern", "({ 0x10n: a } = o);"],
+    ["a binding pattern", "function f({ 0x10n: a }) {}"],
+    ["a class member", "class C { 0x10n() {} }"],
+  ])(
+    "emits a BigInt property name in %s as its string key",
+    (_what, source) => {
+      const program = parseScript(`"use strict";\n${source}\n`, "bk.js");
+      const json = JSON.stringify(program);
+      expect(json).toContain(
+        '"key":{"type":"Literal","value":"16","raw":"0x10n"}',
+      );
+      expect(json).not.toContain("Unsupported");
+      validate(program);
+    },
+  );
 
   it("emits every element form of an assignment pattern", () => {
     const program = parseScript(
