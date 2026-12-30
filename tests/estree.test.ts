@@ -396,6 +396,8 @@ describe("parseScript", () => {
   // expression position — and the other two are TypeScript.
   const REFUSED_MEMBERS: [string, string, string][] = [
     ["an initialized shorthand", "{ a = 1 }", "EqualsToken"],
+    ["a private key", "{ #x: 2 }", "PrivateIdentifier"],
+    ["a private method key", "{ #x() {} }", "PrivateIdentifier"],
     ["a TypeScript modifier", "{ readonly m() {} }", "ReadonlyKeyword"],
     ["a return type annotation", "{ m(): number {} }", "NumberKeyword"],
     ["a type parameter", "{ m<T>() {} }", "TypeParameter"],
@@ -1295,11 +1297,21 @@ describe("parseScript", () => {
   // left side as a literal, so each of these is a *member* of it that is
   // not a target, and each refuses where it stands.
   it.each([
+    ["a private key", "({ #x: a } = o);", "PrivateIdentifier"],
     ["a method", "({ m() {} } = o);", "MethodDeclaration"],
     ["a literal element", "[1] = xs;", "NumericLiteral"],
   ])("refuses %s in an assignment pattern", (_what, source, kind) => {
     const program = parseScript(`"use strict";\n${source}\n`, "ap.js");
     expect(JSON.stringify(program)).toContain(`"kind":"${kind}"`);
+    validate(program);
+  });
+
+  it("refuses a private property name in a binding pattern", () => {
+    const program = parseScript(
+      '"use strict";\nfunction f({ #x: a }) {}\n',
+      "bb.js",
+    );
+    expect(JSON.stringify(program)).toContain('"kind":"PrivateIdentifier"');
     validate(program);
   });
 
