@@ -332,6 +332,7 @@
     "Expression": {
       "anyOf": [
         { "$ref": "#/definitions/NumericLiteral" },
+        { "$ref": "#/definitions/BigIntLiteral" },
         { "$ref": "#/definitions/BooleanLiteral" },
         { "$ref": "#/definitions/NullLiteral" },
         { "$ref": "#/definitions/StringLiteral" },
@@ -363,6 +364,18 @@
       "properties": {
         "type": { "const": "Literal" },
         "value": { "type": "number" },
+        "raw": { "type": "string" }
+      },
+      "required": ["type", "value", "raw"],
+      "additionalProperties": false
+    },
+
+    "BigIntLiteral": {
+      "description": "A BigInt literal. ESTree makes it a `Literal` whose `value` is a BigInt, which JSON cannot carry, so it is its own node: `value` is the mathematical value in decimal digits, whatever base and separators `raw` spells. As a property name it does not arrive as this node but as the StringLiteral it means: `{ 1n: 2 }` has the key `\"1\"`.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "BigIntLiteral" },
+        "value": { "type": "string", "pattern": "^(0|[1-9][0-9]*)$" },
         "raw": { "type": "string" }
       },
       "required": ["type", "value", "raw"],
