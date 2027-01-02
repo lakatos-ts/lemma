@@ -309,6 +309,14 @@ export interface ClassExpression {
   body: ClassBody;
 }
 
+/** A `yield` in a generator's body. `argument` is null for a bare
+ * `yield`, and `delegate` is true for `yield*`, which always has one. */
+export interface YieldExpression {
+  type: "YieldExpression";
+  argument: Expression | null;
+  delegate: boolean;
+}
+
 export type Expression =
   | Literal
   | BigIntLiteral
@@ -331,6 +339,7 @@ export type Expression =
   | ClassExpression
   | TemplateLiteral
   | TaggedTemplateExpression
+  | YieldExpression
   | Unsupported;
 
 export interface Directive {
@@ -1445,6 +1454,13 @@ function expression(node: ts.Expression, sf: ts.SourceFile): Expression {
           ? { type: "PrivateIdentifier", name: node.left.text.slice(1) }
           : expression(node.left, sf),
       right: expression(node.right, sf),
+    };
+  }
+  if (ts.isYieldExpression(node)) {
+    return {
+      type: "YieldExpression",
+      argument: node.expression ? expression(node.expression, sf) : null,
+      delegate: node.asteriskToken !== undefined,
     };
   }
   return unsupported(node);

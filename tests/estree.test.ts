@@ -1355,6 +1355,137 @@ describe("parseScript", () => {
     },
   );
 
+  // `yield` crosses as ESTree's YieldExpression: `argument` is null for a
+  // bare `yield`, and `delegate` says whether it is `yield*`.
+  const yielded = (source: string): unknown => {
+    const program = parseScript(
+      `"use strict";\nfunction* g() { ${source} }\n`,
+      "y.js",
+    );
+    validate(program);
+    return (program.body[1] as any).body.body[0].expression;
+  };
+
+  const ident = (name: string) => ({ type: "Identifier", name });
+
+  it.each([
+    [
+      "a bare `yield`",
+      "yield;",
+      { type: "YieldExpression", argument: null, delegate: false },
+    ],
+    [
+      "`yield e`",
+      "yield e;",
+      { type: "YieldExpression", argument: ident("e"), delegate: false },
+    ],
+    [
+      "`yield* e`",
+      "yield* e;",
+      { type: "YieldExpression", argument: ident("e"), delegate: true },
+    ],
+    [
+      "a yield nested in a call's arguments",
+      "f(a, yield b);",
+      {
+        type: "CallExpression",
+        callee: ident("f"),
+        arguments: [
+          ident("a"),
+          { type: "YieldExpression", argument: ident("b"), delegate: false },
+        ],
+      },
+    ],
+    [
+      // The parentheses are grouping, as everywhere else.
+      "a parenthesized yield",
+      "(yield a) + 1;",
+      {
+        type: "BinaryExpression",
+        operator: "+",
+        left: {
+          type: "YieldExpression",
+          argument: ident("a"),
+          delegate: false,
+        },
+        right: { type: "Literal", value: 1, raw: "1" },
+      },
+    ],
+    [
+      // What the bridge has no node for is refused where it stands, and
+      // the yield around it is kept.
+      "a yield of an operand the bridge refuses",
+      "yield a?.b;",
+      {
+        type: "YieldExpression",
+        argument: { type: "Unsupported", kind: "PropertyAccessExpression" },
+        delegate: false,
+      },
+    ],
+  ])("emits %s", (_what, source, expected) => {
+    expect(yielded(source)).toEqual(expected);
+  });
+
+  it("emits a yield inside a generator method of a class", () => {
+    const program = parseScript(
+      '"use strict";\nclass C { *m() { yield 1; yield* this.xs; } }\n',
+      "ym.js",
+    );
+    const method = (program.body[1] as any).body.body[0];
+    expect(method).toMatchObject({
+      type: "MethodDefinition",
+      value: { type: "FunctionExpression", generator: true },
+    });
+    expect(method.value.body.body.map((s: any) => s.expression)).toEqual([
+      {
+        type: "YieldExpression",
+        argument: { type: "Literal", value: 1, raw: "1" },
+        delegate: false,
+      },
+      {
+        type: "YieldExpression",
+        argument: {
+          type: "MemberExpression",
+          object: { type: "ThisExpression" },
+          property: ident("xs"),
+          computed: false,
+        },
+        delegate: true,
+      },
+    ]);
+    validate(program);
+  });
+
+  it("emits a yield inside a generator method of an object literal", () => {
+    const program = parseScript(
+      '"use strict";\n({ *m() { const x = yield; return x; } });\n',
+      "yo.js",
+    );
+    const method = (program.body[1] as any).expression.properties[0];
+    expect(method).toMatchObject({
+      type: "Property",
+      method: true,
+      value: { type: "FunctionExpression", generator: true },
+    });
+    expect(method.value.body.body[0].declarations[0].init).toEqual({
+      type: "YieldExpression",
+      argument: null,
+      delegate: false,
+    });
+    validate(program);
+  });
+
+  // Outside a generator, sloppy code's `yield` is an identifier, and stays
+  // one.
+  it("leaves a sloppy `yield` outside a generator an Identifier", () => {
+    const program = parseScript("yield;\n", "yi.js");
+    expect(program.body[0]).toEqual({
+      type: "ExpressionStatement",
+      expression: ident("yield"),
+    });
+    validate(program);
+  });
+
   it("emits every element form of an assignment pattern", () => {
     const program = parseScript(
       '"use strict";\n[a, , b = 1, ...rest] = xs;\n',
@@ -2185,6 +2316,19 @@ describe("the schema as the seam", () => {
               callee: { type: "Identifier", name: "f" },
               arguments: [{ type: "Super" }],
             },
+          },
+        ],
+      },
+    ],
+    [
+      "a YieldExpression with no delegate flag",
+      {
+        type: "Program",
+        sourceType: "script",
+        body: [
+          {
+            type: "ExpressionStatement",
+            expression: { type: "YieldExpression", argument: null },
           },
         ],
       },
