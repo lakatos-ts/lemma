@@ -355,6 +355,7 @@
         { "$ref": "#/definitions/ClassExpression" },
         { "$ref": "#/definitions/TemplateLiteral" },
         { "$ref": "#/definitions/TaggedTemplateExpression" },
+        { "$ref": "#/definitions/YieldExpression" },
         { "$ref": "#/definitions/Unsupported" }
       ]
     },
@@ -768,6 +769,19 @@
         "quasi": { "$ref": "#/definitions/TemplateLiteral" }
       },
       "required": ["type", "tag", "quasi"],
+      "additionalProperties": false
+    },
+    "YieldExpression": {
+      "description": "A `yield` in a generator's body. `argument` is null for a bare `yield`, and `delegate` is true for `yield*`, which always has an argument.",
+      "type": "object",
+      "properties": {
+        "type": { "const": "YieldExpression" },
+        "argument": {
+          "oneOf": [{ "$ref": "#/definitions/Expression" }, { "type": "null" }]
+        },
+        "delegate": { "type": "boolean" }
+      },
+      "required": ["type", "argument", "delegate"],
       "additionalProperties": false
     },
 
